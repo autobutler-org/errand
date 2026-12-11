@@ -19,7 +19,7 @@ github:
 # Every runner starts from these and layers its own fields on top. Maps merge
 # key by key; lists and scalars from the runner replace the default.
 defaults:
-  image: ghcr.io/actions/actions-runner:2.338.2
+  image: ghcr.io/actions/actions-runner:2.339.0
   # Set on the pod, not the runner container, so the runner and the dind
   # sidecar share it and the scheduler counts both. Requests default to limits.
   resources:
