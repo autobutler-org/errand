@@ -14,7 +14,7 @@ github:
   runnerGroup: errand
 
 defaults:                          # every runner starts from these
-  image: ghcr.io/actions/actions-runner:2.338.2
+  image: ghcr.io/actions/actions-runner:2.339.1
   resources:
     limits: { cpu: 3500m, memory: 10Gi }   # on the pod; requests default to limits
   minRunners: 0
