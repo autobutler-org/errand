@@ -5,7 +5,7 @@ index only. Takes runner (the raw entry), merged (with defaults), label and seen
 */}}
 {{- define "errand.validateRunner" -}}
 {{- $label := .label }}
-{{- $known := list "label" "arch" "image" "resources" "minRunners" "maxRunners" "containerMode" "pod" "container" "listener" }}
+{{- $known := list "label" "arch" "image" "dindImage" "resources" "minRunners" "maxRunners" "containerMode" "pod" "container" "listener" }}
 {{- range $key := keys .runner | sortAlpha }}
 {{- if not (has $key $known) }}
 {{- fail (printf "runner %s: unknown key %s. Use one of: %s" $label $key (join ", " $known)) }}

@@ -25,7 +25,10 @@ github:
 # Every runner starts from these and layers its own fields on top. Maps merge
 # key by key; lists and scalars from the runner replace the default.
 defaults:
-  image: ghcr.io/actions/actions-runner:2.339.1
+  # GitHub stops sending jobs to a runner that is more than 63 days behind.
+  image: ghcr.io/actions/actions-runner:2.339.1@sha256:c42d2486c3e48af611257202bf1616cceaa916d5b56d5a1c84a5a138d206e84f
+  # The Docker daemon beside the runner when containerMode is dind.
+  dindImage: docker:29.10.2-dind@sha256:2e5afaf0dca61bfd7da2939d4d446772b9fdcd2f9da0d18a4613d4a454dfb30c
   # Set on the pod, not the runner container, so the runner and the dind
   # sidecar share it and the scheduler counts both. Requests default to limits.
   resources:
@@ -64,7 +67,7 @@ runners: []
 # API and sends metrics over OTLP/HTTP. No logs or traces.
 telemetry:
   enabled: true
-  image: ghcr.io/open-telemetry/opentelemetry-collector-releases/opentelemetry-collector-k8s:0.167.0
+  image: ghcr.io/open-telemetry/opentelemetry-collector-releases/opentelemetry-collector-k8s:0.167.0@sha256:53f16a8cca602d54c74f5f54da68911ee3a18c04a7ad3be7ef8ec5877c50fa51
   # k8s.cluster.name and deployment.environment.name on every metric.
   clusterName: errand
   environment: production

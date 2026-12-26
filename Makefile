@@ -28,7 +28,7 @@ CI_VALUES := $(CHART)/ci/values.yaml
 ARC_VERSION := $(shell awk '/^appVersion:/ {gsub(/"/, "", $$2); print $$2}' $(CHART)/Chart.yaml)
 UPSTREAM := bin/gha-runner-scale-set-$(ARC_VERSION)/gha-runner-scale-set
 
-.PHONY: help tools doctor deps lint template validate test drift check e2e package push clean
+.PHONY: help tools doctor deps lint template validate test drift check e2e stale package push clean
 
 help: ## show this help
 	@grep -E '^[a-z0-9]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-10s %s\n", $$1, $$2}'
@@ -113,13 +113,16 @@ $(UPSTREAM)/Chart.yaml: | $(HELM)
 DRIFT_RENDER = $(HELM) template errand $(1) -n ci-runners -f $(2) | sed -e '/^\# Source: /d' -e '/actions.github.com\/values-hash: /d'
 drift: deps $(UPSTREAM)/Chart.yaml ## diff one runner against upstream gha-runner-scale-set
 	diff -uB <($(call DRIFT_RENDER,$(UPSTREAM),drift/upstream-values.yaml)) \
-	  <($(call DRIFT_RENDER,$(CHART) --show-only templates/runners.yaml --set telemetry.enabled=false,$(CI_VALUES)))
+	  <($(call DRIFT_RENDER,$(CHART) --show-only templates/runners.yaml --set telemetry.enabled=false --set defaults.dindImage=docker:dind,$(CI_VALUES)))
 	@echo "no drift from gha-runner-scale-set $(ARC_VERSION)"
 
 check: lint validate test drift ## lint, validate, test and diff against upstream (what CI runs)
 
 e2e: deps ## install on a throwaway kind cluster and run every query in test/queries.txt
 	HELM="$(CURDIR)/$(HELM)" test/telemetry.bash
+
+stale: ## fail when the newest chart release ships a runner more than 30 days behind
+	scripts/check-runner-age.bash
 
 package: deps ## package the chart into dist/
 	$(HELM) package $(CHART) --destination dist

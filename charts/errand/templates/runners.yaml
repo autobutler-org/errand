@@ -59,5 +59,6 @@ and that is also its runs-on label.
 ---
 {{ include "errand.gha-rs.manager_role_binding" $context }}
 ---
-{{ include "errand.gha-rs.autoscalingrunnerset" $context }}
+{{- /* Upstream hardcodes docker:dind. Replacing it here keeps the vendored file unchanged. */}}
+{{ include "errand.gha-rs.autoscalingrunnerset" $context | replace "image: docker:dind" (printf "image: %s" $r.dindImage) }}
 {{- end }}
