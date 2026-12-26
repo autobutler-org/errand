@@ -1,9 +1,9 @@
 ---
 apiVersion: v2
 name: errand
-description: Self-hosted GitHub Actions runners for autobutler-org, built on Actions Runner Controller
+description: Self-hosted GitHub Actions runners, built on Actions Runner Controller
 type: application
-version: 0.1.0
+version: 0.2.0
 appVersion: "0.15.1"
 dependencies:
   # Keep appVersion equal to this version: make drift compares against the

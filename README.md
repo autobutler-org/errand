@@ -1,16 +1,46 @@
 # errand
 
-The autobutler-org self-hosted GitHub Actions runner stack: a Helm chart built on
+Self-hosted GitHub Actions runners on Kubernetes: a Helm chart built on
 GitHub's [Actions Runner Controller](https://github.com/actions/actions-runner-controller)
 (chart 0.15.1). You list runner labels, images and sizes; the chart installs the ARC
 controller and one runner scale set per label.
 
+## Install
+
+You need a Kubernetes cluster, a GitHub App with **Self-hosted runners: read and write** on the
+organization, and somewhere that accepts OTLP over HTTP.
+
+```bash
+kubectl create namespace errand
+
+# The key stays out of Helm values and out of git.
+kubectl -n errand create secret generic github-app \
+  --from-literal=github_app_id=<app id> \
+  --from-literal=github_app_installation_id=<installation id> \
+  --from-file=github_app_private_key=<downloaded .pem file>
+
+# The complete header value, such as "Bearer abc". Skip it if the endpoint needs none.
+kubectl -n errand create secret generic otlp --from-literal=header-value='<value>'
+
+helm upgrade --install errand oci://ghcr.io/autobutler-org/charts/errand \
+  --version 0.2.0 -n errand -f values.yaml
+```
+
+Then run a job with `runs-on: errand-x64`.
+
+Runners start a privileged Docker container, so **a job can take over its node**. Never let a pull
+request from a fork reach them. Restrict the runner group to chosen repositories.
+
 ## Values
+
+Two labels cover most needs: `x64`, the size of a GitHub-hosted runner, and `x64-large` for the few
+jobs that use more cores. Each label runs a listener pod all the time, so add one only for a job that
+needs it.
 
 ```yaml
 github:
-  configUrl: https://github.com/autobutler-org
-  secret: github-app-private-key   # existing Secret with the GitHub App credentials
+  configUrl: https://github.com/my-org
+  secret: github-app               # existing Secret, created above
   runnerGroup: errand
 
 defaults:                          # every runner starts from these
@@ -18,32 +48,35 @@ defaults:                          # every runner starts from these
   resources:
     limits: { cpu: 3500m, memory: 10Gi }   # on the pod; requests default to limits
   minRunners: 0
-  maxRunners: 100
-  containerMode: dind
+  containerMode: dind              # or "" for jobs that need no Docker
   pod:                             # raw runner pod spec
     tolerations:
-      - { key: ci.autobutler.org/runner, operator: Equal, value: "true", effect: NoSchedule }
-  container:                       # raw runner container
-    imagePullPolicy: Always
-  listener:                        # raw listener pod spec
-    tolerations:
-      - { key: CriticalAddonsOnly, operator: Equal, value: "true", effect: NoSchedule }
+      - { key: errand.autobutler.org/runner, operator: Equal, value: "true", effect: NoSchedule }
+  container: {}                    # raw runner container
+  listener: {}                     # raw listener pod spec
 
 runners:
-  - label: arm-small-quark-backend # renders errand-arm-small-quark-backend
-    arch: arm64                    # kubernetes.io/arch nodeSelector
-    image: autobutlerci.azurecr.io/quark/ci-backend:latest
+  - label: x64                     # renders errand-x64
+    arch: amd64                    # kubernetes.io/arch nodeSelector
+    maxRunners: 2                  # required: how many jobs the nodes hold
+  - label: x64-large
+    arch: amd64
+    maxRunners: 1
     resources:
-      limits: { cpu: 875m, memory: 2.5Gi }
+      limits: { cpu: 15000m, memory: 26Gi }
 
-gha-runner-scale-set-controller:   # passed through to the controller chart
-  tolerations:
-    - { key: CriticalAddonsOnly, operator: Equal, value: "true", effect: NoSchedule }
+telemetry:
+  clusterName: my-cluster
+  environment: production
+  otlp:
+    endpoint: https://otlp.example.com   # required, or set telemetry.enabled: false
+    secret: otlp
+
+gha-runner-scale-set-controller: {}      # passed through to the controller chart
 ```
 
 Everything the chart renders is named `errand-...`. Each runner's scale set, and so its
-`runs-on` label, is `errand-<label>`: the entry above is used with
-`runs-on: errand-arm-small-quark-backend`. Write labels without the prefix; the chart adds
+`runs-on` label, is `errand-<label>`. Write labels without the prefix; the chart adds
 it and rejects a label that already has it. The controller is `errand-controller` whatever
 the release is called (`fullnameOverride` in the controller values).
 
@@ -53,13 +86,48 @@ into `charts/errand/templates/_gha-rs-*.tpl`, and the controller's service accou
 and namespace come from this release, so nothing calls `lookup`.
 [`charts/errand/ci/values.yaml`](charts/errand/ci/values.yaml) is a complete example.
 
+## Telemetry
+
+One OpenTelemetry Collector reads the ARC controller and listeners, each node's kubelet and the
+Kubernetes API, and sends metrics over OTLP. It sends no logs or traces, and no job names, branches,
+pod names or environment variables. Every metric carries `service.name=errand`, `service.instance.id`
+(the scale set, node or component it came from), `service.version`, `k8s.cluster.name` and `deployment.environment.name`.
+
+These PromQL queries come from [`test/queries.txt`](test/queries.txt), and `make e2e` runs each one.
+Widen `[5m]` to suit, for example `[28d]` for an objective. Backends name metrics slightly
+differently when they translate OTLP.
+
+| Signal | Question | Query |
+|---|---|---|
+| Latency | share of jobs that started within 60 s of assignment | `sum by (scale_set) (rate(gha_job_startup_duration_seconds_bucket{le=~"60(.0)?"}[5m])) / sum by (scale_set) (rate(gha_job_startup_duration_seconds_count[5m]))` |
+| Latency | share of jobs that started within 5 min of assignment | `sum by (scale_set) (rate(gha_job_startup_duration_seconds_bucket{le=~"300(.0)?"}[5m])) / sum by (scale_set) (rate(gha_job_startup_duration_seconds_count[5m]))` |
+| Latency | p90 run time in seconds | `histogram_quantile(0.9, sum by (scale_set, le) (rate(gha_job_execution_duration_seconds_bucket[5m])))` |
+| Traffic | jobs finished per second | `sum by (scale_set, repository) (rate(gha_completed_jobs_total[5m]))` |
+| Traffic | minutes used per hour | `sum by (scale_set, repository) (rate(gha_job_execution_duration_seconds_sum[5m])) * 60` |
+| Errors | runners that failed to start (infrastructure) | `sum by (scale_set) (gha_controller_failed_ephemeral_runners)` |
+| Errors | jobs that ended in failure (tests or infrastructure) | `sum by (scale_set) (rate(gha_completed_jobs_total{job_result="failed"}[5m]))` |
+| Saturation | jobs waiting for a runner | `sum by (scale_set) (gha_assigned_jobs - gha_running_jobs)` |
+| Saturation | runner pods waiting for a node | `sum by (scale_set) (errand_runner_pods{phase="pending"})` |
+| Saturation | busy runners against the maximum | `sum by (scale_set) (gha_busy_runners) / sum by (scale_set) (gha_max_runners)` |
+| Saturation | node CPU used, 0 to 1 | `sum by (node) (rate(node_cpu_usage_seconds_total[5m])) / sum by (node) (k8s_node_allocatable_cpu)` |
+| Saturation | node memory used, 0 to 1 | `sum by (node) (node_memory_working_set_bytes) / sum by (node) (k8s_node_allocatable_memory_bytes)` |
+| Availability | listeners up | `sum by (scale_set) (up{component="runner-scale-set-listener"})` |
+| Availability | controller up | `sum(up{component="controller-manager"})` |
+
+- **Queue time is not complete.** ARC starts its startup clock when a job is assigned to the scale
+  set. Time spent in GitHub's queue before that, with the label full or the listener down, is missing.
+- **The objective** is 95% of jobs started within 60 s and 99% within 5 min on warm nodes, over 28 days.
+- **Watch for absence.** A dead cluster sends nothing, so alert when `up` disappears.
+- `cicd.worker.count`, by `cicd.worker.state`, follows the OpenTelemetry CI/CD conventions. ARC's
+  other metrics keep their own names.
+
 ## Usage
 
 Run `make help` for the targets. `make tools` downloads the pinned helm, kubeconform and
 helm-unittest into `bin/`; `make check` lints the chart, validates the rendered manifests
 (ARC's CRDs included), runs the unit tests in `charts/errand/tests/`, and runs `make drift`,
 which diffs one runner against upstream `gha-runner-scale-set` at the chart's appVersion.
-CI runs the same thing.
+CI runs the same thing, and `make e2e`, which needs Docker and kind.
 `make doctor` reports anything missing and how to fix it.
 
 ## Releasing

@@ -10,6 +10,8 @@ set:
     configUrl: https://github.com/autobutler-org
     secret: github-app-private-key
     runnerGroup: errand
+  defaults.maxRunners: 2
+  telemetry.enabled: false
 tests:
   - it: renders only the controller when runners is empty
     asserts:
@@ -42,7 +44,7 @@ tests:
             runnerGroup: errand
             runnerScaleSetName: errand-x64
             minRunners: 0
-            maxRunners: 100
+            maxRunners: 2
             listenerConfig:
               scaler:
                 qps: 50
@@ -119,15 +121,15 @@ tests:
       defaults:
         minRunners: 1
       runners:
-        - label: arm-small-quark-backend
-          image: autobutlerci.azurecr.io/quark/ci-backend:latest
+        - label: arm
+          image: example.com/job:1
           minRunners: 0
           maxRunners: 5
     documentSelector: *ars
     asserts:
       - equal:
           path: spec.template.spec.containers[0].image
-          value: autobutlerci.azurecr.io/quark/ci-backend:latest
+          value: example.com/job:1
       - equal:
           path: spec.minRunners
           value: 0
@@ -185,19 +187,19 @@ tests:
           tolerations:
             - { key: ci.autobutler.org/runner, operator: Equal, value: "true", effect: NoSchedule }
           volumes:
-            - name: acr-login
-              configMap: { name: acr-login, defaultMode: 0755 }
+            - name: runner-hooks
+              configMap: { name: runner-hooks, defaultMode: 0755 }
         container:
           imagePullPolicy: IfNotPresent
           env:
-            - { name: ACTIONS_RUNNER_HOOK_JOB_STARTED, value: /home/runner/hooks/acr-login.sh }
+            - { name: ACTIONS_RUNNER_HOOK_JOB_STARTED, value: /home/runner/hooks/job-started.sh }
           volumeMounts:
-            - { name: acr-login, mountPath: /home/runner/hooks }
+            - { name: runner-hooks, mountPath: /home/runner/hooks }
         listener:
           tolerations:
             - { key: CriticalAddonsOnly, operator: Equal, value: "true", effect: NoSchedule }
       runners:
-        - label: arm-small-quark-backend
+        - label: arm
           arch: arm64
           container:
             imagePullPolicy: Always
@@ -215,8 +217,8 @@ tests:
       - contains:
           path: spec.template.spec.volumes
           content:
-            name: acr-login
-            configMap: { name: acr-login, defaultMode: 493 }
+            name: runner-hooks
+            configMap: { name: runner-hooks, defaultMode: 493 }
       - equal:
           path: spec.template.spec.containers[0].imagePullPolicy
           value: Always
@@ -225,13 +227,13 @@ tests:
           value: [/home/runner/run.sh]
       - contains:
           path: spec.template.spec.containers[0].env
-          content: { name: ACTIONS_RUNNER_HOOK_JOB_STARTED, value: /home/runner/hooks/acr-login.sh }
+          content: { name: ACTIONS_RUNNER_HOOK_JOB_STARTED, value: /home/runner/hooks/job-started.sh }
       - contains:
           path: spec.template.spec.containers[0].env
           content: { name: DOCKER_HOST, value: "unix:///var/run/docker.sock" }
       - contains:
           path: spec.template.spec.containers[0].volumeMounts
-          content: { name: acr-login, mountPath: /home/runner/hooks }
+          content: { name: runner-hooks, mountPath: /home/runner/hooks }
       - equal:
           path: spec.listenerTemplate
           value:
@@ -278,6 +280,37 @@ tests:
           path: roleRef.name
           value: errand-arm-gha-rs-manager
         documentIndex: 6
+
+  - it: requires maxRunners
+    template: templates/runners.yaml
+    set:
+      defaults.maxRunners: null
+      runners:
+        - label: x64
+    asserts:
+      - failedTemplate:
+          errorPattern: "runner x64: set maxRunners"
+
+  - it: gives listeners bounded metrics when telemetry is on
+    template: templates/runners.yaml
+    set:
+      telemetry: { enabled: true, otlp: { endpoint: "https://otlp.example.com" } }
+      runners:
+        - label: x64
+    documentSelector: *ars
+    asserts:
+      - equal:
+          path: spec.listenerMetrics.counters.gha_completed_jobs_total.labels
+          value: [repository, organization, job_result]
+      - lengthEqual:
+          path: spec.listenerMetrics.histograms.gha_job_startup_duration_seconds.buckets
+          count: 12
+      - contains:
+          path: spec.listenerMetrics.histograms.gha_job_startup_duration_seconds.buckets
+          content: 60
+      - contains:
+          path: spec.listenerMetrics.histograms.gha_job_startup_duration_seconds.buckets
+          content: 300
 
   - it: rejects container modes the chart does not render
     template: templates/runners.yaml
