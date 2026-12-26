@@ -1,29 +1,48 @@
 ---
 name: release
 
+# Publishes whenever main holds a chart version that has no release yet.
 on:
   push:
-    tags: ["v*"]
+    branches: [main]
+  workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write # the tag and the GitHub release
   packages: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
 
 jobs:
   release:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Verify tag matches Chart.yaml version
+      - name: Find out whether this version is released
+        id: version
         run: |
-          version="$(awk '/^version:/ {print $2}' charts/errand/Chart.yaml)"
-          if [ "v${version}" != "${GITHUB_REF_NAME}" ]; then
-            echo "::error::tag ${GITHUB_REF_NAME} does not match Chart.yaml version ${version}; bump Chart.yaml or retag v${version}"
-            exit 1
+          version="v$(awk '/^version:/ {print $2}' charts/errand/Chart.yaml)"
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+          if gh release view "${version}" >/dev/null 2>&1; then
+            echo "${version} is already released; nothing to do"
+          else
+            echo "new=true" >> "$GITHUB_OUTPUT"
           fi
-      - run: make tools
-      - name: Log in to ghcr.io
+      - name: Check
+        if: steps.version.outputs.new
+        run: make check e2e
+      - name: Push the chart
+        if: steps.version.outputs.new
+        run: |
+          echo "${GH_TOKEN}" | bin/helm registry login ghcr.io --username "${GITHUB_ACTOR}" --password-stdin
+          make package push
+      - name: Create the release
+        if: steps.version.outputs.new
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: echo "${GITHUB_TOKEN}" | bin/helm registry login ghcr.io --username "${GITHUB_ACTOR}" --password-stdin
-      - run: make package push
+          VERSION: ${{ steps.version.outputs.version }}
+        run: gh release create "${VERSION}" --target "${GITHUB_SHA}" --generate-notes
