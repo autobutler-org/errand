@@ -1,0 +1,77 @@
+suite: validation
+templates:
+  - templates/runners.yaml
+set:
+  github: { configUrl: https://github.com/my-org, secret: github-app }
+  defaults.maxRunners: 2
+  telemetry.enabled: false
+tests:
+  - it: rejects a misspelled key
+    set:
+      runners: [{ label: x64, maxRunner: 3 }]
+    asserts:
+      - failedTemplate:
+          errorPattern: "runner x64: unknown key maxRunner. Use one of: .*maxRunners"
+
+  - it: rejects ARC options the chart does not pass on
+    set:
+      runners: [{ label: x64, proxy: { http: { url: http://proxy } } }]
+    asserts:
+      - failedTemplate:
+          errorPattern: "runner x64: unknown key proxy"
+
+  - it: rejects two runners with one label
+    set:
+      runners: [{ label: x64 }, { label: x64 }]
+    asserts:
+      - failedTemplate:
+          errorPattern: "runner x64: two runners have this label"
+
+  - it: rejects a label Kubernetes cannot use as a name
+    set:
+      runners: [{ label: Arm_X y }]
+    asserts:
+      - failedTemplate:
+          errorPattern: "runner Arm_X y: a label is at most 38 lowercase"
+
+  - it: rejects a label that is too long
+    set:
+      runners: [{ label: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa }]
+    asserts:
+      - failedTemplate:
+          errorPattern: a label is at most 38 lowercase
+
+  - it: rejects a CPU request above its limit across units
+    set:
+      runners: [{ label: x64, resources: { limits: { cpu: 3500m }, requests: { cpu: 4 } } }]
+    asserts:
+      - failedTemplate:
+          errorPattern: "runner x64: the cpu request 4 is above its limit 3500m"
+
+  - it: rejects a memory request above its limit across units
+    set:
+      runners: [{ label: x64, resources: { limits: { memory: 1G }, requests: { memory: 1Gi } } }]
+    asserts:
+      - failedTemplate:
+          errorPattern: "runner x64: the memory request 1Gi is above its limit 1G"
+
+  - it: accepts equal quantities written differently
+    set:
+      runners: [{ label: x64, resources: { limits: { cpu: 2, memory: 2Gi }, requests: { cpu: 2000m, memory: 2048Mi } } }]
+    asserts:
+      - hasDocuments:
+          count: 4
+
+  - it: rejects a quantity it cannot read
+    set:
+      runners: [{ label: x64, resources: { limits: { cpu: lots }, requests: { cpu: 1 } } }]
+    asserts:
+      - failedTemplate:
+          errorPattern: "lots is not a quantity"
+
+  - it: rejects more warm runners than the maximum
+    set:
+      runners: [{ label: x64, minRunners: 3 }]
+    asserts:
+      - failedTemplate:
+          errorPattern: "runner x64: minRunners 3 is above maxRunners 2"
