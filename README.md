@@ -23,7 +23,7 @@ kubectl -n errand create secret generic github-app \
 kubectl -n errand create secret generic otlp --from-literal=header-value='<value>'
 
 helm upgrade --install errand oci://ghcr.io/autobutler-org/charts/errand \
-  --version 0.2.0 -n errand -f values.yaml
+  -n errand -f values.yaml
 ```
 
 Then run a job with `runs-on: errand-x64`.
@@ -44,10 +44,10 @@ github:
   runnerGroup: errand
 
 defaults:                          # every runner starts from these
-  image: ghcr.io/actions/actions-runner:2.339.1
   resources:
     limits: { cpu: 3500m, memory: 10Gi }   # on the pod; requests default to limits
   minRunners: 0
+  # image and dindImage default to pinned versions of GitHub's runner and Docker
   containerMode: dind              # or "" for jobs that need no Docker
   pod:                             # raw runner pod spec
     tolerations:
@@ -132,8 +132,12 @@ CI runs the same thing, and `make e2e`, which needs Docker and kind.
 
 ## Releasing
 
-1. Bump `version` in `charts/errand/Chart.yaml` and merge it to main.
-2. Tag the merge commit `vX.Y.Z` matching that version and push the tag.
+Merging a change to `version` in `charts/errand/Chart.yaml` publishes it. The release workflow runs
+the checks, pushes the chart to `oci://ghcr.io/autobutler-org/charts`, and creates the `vX.Y.Z` tag
+and GitHub release.
 
-The release workflow checks that the tag matches Chart.yaml, then packages the chart and
-pushes it to `oci://ghcr.io/autobutler-org/charts`.
+Renovate raises the patch version with every image or ARC update, so merging its pull request ships
+the update. **Do not let these wait:** GitHub stops sending jobs to a runner more than 63 days behind.
+`make stale` runs daily and fails once the released runner is 30 days behind.
+
+For an ARC update, also set `appVersion` to the new version and run `make drift`.

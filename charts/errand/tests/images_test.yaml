@@ -1,0 +1,32 @@
+suite: default images
+templates:
+  - templates/runners.yaml
+  - templates/telemetry.yaml
+set:
+  github: { configUrl: https://github.com/my-org, secret: github-app }
+  defaults.maxRunners: 1
+  telemetry.otlp.endpoint: https://otlp.example.com
+  runners: [{ label: x64 }]
+tests:
+  - it: pins every default image to a version and a digest
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.containers[0].image
+          pattern: &pinned '^[^:@]+:[0-9][^:@]*@sha256:[0-9a-f]{64}$'
+        template: templates/runners.yaml
+        documentSelector: &ars { path: kind, value: AutoscalingRunnerSet }
+      - matchRegex:
+          path: spec.template.spec.initContainers[0].image
+          pattern: *pinned
+        template: templates/runners.yaml
+        documentSelector: *ars
+      - matchRegex:
+          path: spec.template.spec.initContainers[1].image
+          pattern: *pinned
+        template: templates/runners.yaml
+        documentSelector: *ars
+      - matchRegex:
+          path: spec.template.spec.containers[0].image
+          pattern: *pinned
+        template: templates/telemetry.yaml
+        documentSelector: { path: kind, value: Deployment }
