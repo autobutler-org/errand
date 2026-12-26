@@ -23,6 +23,9 @@ and that is also its runs-on label.
 {{- if not (has $r.containerMode (list "dind" "")) }}
 {{- fail (printf "runner %s: containerMode must be dind or empty" $label) }}
 {{- end }}
+{{- if kindIs "invalid" $r.maxRunners }}
+{{- fail (printf "runner %s: set maxRunners to the number of jobs the nodes can hold" $label) }}
+{{- end }}
 {{- $limits := default dict $r.resources.limits }}
 {{- $spec := dict "resources" (dict "limits" $limits "requests" (merge (default dict $r.resources.requests) $limits)) }}
 {{- with $r.arch }}
@@ -47,6 +50,9 @@ and that is also its runs-on label.
 {{- /* The CRD needs a container here; the image follows the controller. */}}
 {{- $image := printf "%s:%s" $controller.image.repository (default $arc.AppVersion $controller.image.tag) }}
 {{- $_ := set $values "listenerTemplate" (dict "spec" (mergeOverwrite (dict "containers" (list (dict "name" "listener" "image" $image))) .)) }}
+{{- end }}
+{{- if $.Values.telemetry.enabled }}
+{{- $_ := set $values "listenerMetrics" (include "errand.listenerMetrics" $ | fromYaml) }}
 {{- end }}
 {{- $context := dict "Values" $values "Release" $.Release "Chart" $arc "Capabilities" $.Capabilities }}
 ---

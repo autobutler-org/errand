@@ -1,0 +1,76 @@
+# Prometheus receives the collector's OTLP. The two pods stand in for a listener
+# and a waiting runner, because the real ones need a GitHub App.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: prometheus
+  labels: { app: prometheus }
+spec:
+  containers:
+    - name: prometheus
+      image: prom/prometheus:v3.8.1
+      args: [--config.file=/etc/prometheus/prometheus.yml, --web.enable-otlp-receiver]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: prometheus
+spec:
+  selector: { app: prometheus }
+  ports: [{ port: 9090 }]
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: fake-listener
+data:
+  serve.py: |
+    # ARC 0.15.1's metric names, with counters that rise. job_name and
+    # job_workflow_ref carry a marker that must not reach the backend.
+    import http.server, time
+    T0 = time.time()
+    J = 'repository="quark",organization="acme",enterprise="",job_name="LEAK",event_name="LEAK",job_workflow_ref="LEAK"'
+    G = 'name="errand-x64",namespace="LEAK",repository="quark",organization="acme",enterprise=""'
+    def page():
+        n = int(time.time() - T0) + 1
+        out = []
+        def m(name, kind, *lines): out.extend([f"# TYPE {name} {kind}", *lines])
+        for k, v in dict(assigned_jobs=3, running_jobs=2, registered_runners=2, busy_runners=2, idle_runners=0, min_runners=0, max_runners=2, desired_runners=2).items():
+            m(f"gha_{k}", "gauge", f"gha_{k}{{{G}}} {v}")
+        m("gha_controller_failed_ephemeral_runners", "gauge", f"gha_controller_failed_ephemeral_runners{{{G}}} 0")
+        m("gha_started_jobs_total", "counter", f"gha_started_jobs_total{{{J}}} {n}")
+        m("gha_completed_jobs_total", "counter", *(f'gha_completed_jobs_total{{{J},job_result="{r}"}} {n}' for r in ("succeeded", "failed")))
+        for name, extra in (("startup", ""), ("execution", ',job_result="succeeded"')):
+            h = f"gha_job_{name}_duration_seconds"
+            m(h, "histogram", *(f'{h}_bucket{{{J}{extra},le="{b}"}} {n}' for b in ("60", "300", "+Inf")), f"{h}_sum{{{J}{extra}}} {n * 30}", f"{h}_count{{{J}{extra}}} {n}")
+        return "\n".join(out) + "\n"
+    class H(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200); self.send_header("Content-Type", "text/plain; version=0.0.4"); self.end_headers()
+            self.wfile.write(page().encode())
+        def log_message(self, *a): pass
+    http.server.HTTPServer(("", 8080), H).serve_forever()
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: errand-x64-listener
+  labels:
+    app.kubernetes.io/component: runner-scale-set-listener
+    actions.github.com/scale-set-name: errand-x64
+spec:
+  containers:
+    - name: listener
+      image: python:3.14-alpine
+      command: [python, /srv/serve.py]
+      ports: [{ name: metrics, containerPort: 8080 }]
+      volumeMounts: [{ name: srv, mountPath: /srv }]
+  volumes: [{ name: srv, configMap: { name: fake-listener } }]
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: errand-x64-abcde-runner-fghij
+spec:
+  nodeSelector: { errand.test/never: "true" }
+  containers: [{ name: runner, image: busybox:1.37 }]

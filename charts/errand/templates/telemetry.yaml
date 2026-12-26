@@ -1,0 +1,218 @@
+{{- with .Values.telemetry }}
+{{- if .enabled }}
+{{- $endpoint := required "telemetry.otlp.endpoint is required: set it to your OTLP/HTTP base URL, or set telemetry.enabled to false" .otlp.endpoint }}
+{{- $labels := dict "app.kubernetes.io/name" "errand-collector" "app.kubernetes.io/instance" $.Release.Name }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: errand-collector
+  labels: {{- toYaml $labels | nindent 4 }}
+---
+# Read only, and no Secrets. nodes/metrics reads kubelet metrics without the
+# rest of what nodes/proxy allows.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: errand-collector
+  labels: {{- toYaml $labels | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [nodes/metrics]
+    verbs: [get]
+  - apiGroups: [""]
+    resources: [events, namespaces, namespaces/status, nodes, nodes/spec, pods, pods/status, replicationcontrollers, replicationcontrollers/status, resourcequotas, services]
+    verbs: [get, list, watch]
+  - apiGroups: [apps]
+    resources: [daemonsets, deployments, replicasets, statefulsets]
+    verbs: [get, list, watch]
+  - apiGroups: [batch]
+    resources: [jobs, cronjobs]
+    verbs: [get, list, watch]
+  - apiGroups: [autoscaling]
+    resources: [horizontalpodautoscalers]
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: errand-collector
+  labels: {{- toYaml $labels | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: errand-collector
+subjects:
+  - kind: ServiceAccount
+    name: errand-collector
+    namespace: {{ $.Release.Namespace }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: errand-collector
+  labels: {{- toYaml $labels | nindent 4 }}
+data:
+  config.yaml: |
+    receivers:
+      prometheus:
+        config:
+          global:
+            scrape_interval: 30s
+          scrape_configs:
+            # The ARC controller and one listener per runner label.
+            - job_name: arc
+              kubernetes_sd_configs:
+                - role: pod
+                  namespaces: { names: [{{ $.Release.Namespace }}] }
+              relabel_configs:
+                - source_labels: [__meta_kubernetes_pod_label_app_kubernetes_io_component, __meta_kubernetes_pod_container_port_name]
+                  regex: (controller-manager|runner-scale-set-listener);metrics
+                  action: keep
+                - source_labels: [__meta_kubernetes_pod_label_app_kubernetes_io_component]
+                  target_label: component
+                # ARC leaves the scale set out of its job metrics.
+                - source_labels: [__meta_kubernetes_pod_label_actions_github_com_scale_set_name]
+                  target_label: scale_set
+              metric_relabel_configs:
+                - source_labels: [__name__]
+                  regex: gha_.*
+                  action: keep
+                # Gauges name the scale set themselves.
+                - source_labels: [name]
+                  regex: (.+)
+                  target_label: scale_set
+                - regex: name|namespace|enterprise|job_name|event_name|job_workflow_.*
+                  action: labeldrop
+            - job_name: kubelet
+              kubernetes_sd_configs:
+                - role: node
+              scheme: https
+              metrics_path: /metrics/resource
+              authorization:
+                credentials_file: /var/run/secrets/kubernetes.io/serviceaccount/token
+              tls_config:
+                ca_file: /var/run/secrets/kubernetes.io/serviceaccount/ca.crt
+                insecure_skip_verify: {{ .kubeletInsecureSkipVerify }}
+              relabel_configs:
+                - target_label: component
+                  replacement: kubelet
+                - source_labels: [__meta_kubernetes_node_name]
+                  target_label: node
+              metric_relabel_configs:
+                - source_labels: [__name__]
+                  regex: node_cpu_usage_seconds_total|node_memory_working_set_bytes
+                  action: keep
+      k8s_cluster:
+        collection_interval: 30s
+        node_conditions_to_report: [Ready]
+        allocatable_types_to_report: [cpu, memory]
+    processors:
+      memory_limiter:
+        check_interval: 1s
+        limit_percentage: 80
+        spike_limit_percentage: 20
+      # An allow list, so a new upstream metric is not exported until it is added here.
+      filter:
+        error_mode: propagate
+        metrics:
+          metric:
+            - >-
+              not(IsMatch(name, "^(gha_.*|up|node_cpu_usage_seconds_total|node_memory_working_set_bytes|k8s\\.node\\.(allocatable_cpu|allocatable_memory|condition_ready)|k8s\\.pod\\.phase)$"))
+            - >-
+              name == "k8s.pod.phase" and (resource.attributes["k8s.namespace.name"] != "{{ $.Release.Namespace }}"
+              or not(IsMatch(resource.attributes["k8s.pod.name"], "^errand-.+-runner-[a-z0-9]+$")))
+      transform:
+        error_mode: propagate
+        metric_statements:
+          - statements:
+              - set(datapoint.attributes["node"], resource.attributes["k8s.node.name"]) where IsMatch(metric.name, "^k8s\\.node\\.")
+              # One pod per job, so pods become a count by scale set and phase.
+              - set(datapoint.attributes["scale_set"], resource.attributes["k8s.pod.name"]) where metric.name == "k8s.pod.phase"
+              - replace_pattern(datapoint.attributes["scale_set"], "-[a-z0-9]+-runner-[a-z0-9]+$", "") where metric.name == "k8s.pod.phase"
+              - set(datapoint.attributes["phase"], "pending") where metric.name == "k8s.pod.phase" and datapoint.value_int == 1
+              - set(datapoint.attributes["phase"], "running") where metric.name == "k8s.pod.phase" and datapoint.value_int == 2
+              - set(datapoint.attributes["phase"], "succeeded") where metric.name == "k8s.pod.phase" and datapoint.value_int == 3
+              - set(datapoint.attributes["phase"], "failed") where metric.name == "k8s.pod.phase" and datapoint.value_int == 4
+              - set(datapoint.attributes["phase"], "unknown") where metric.name == "k8s.pod.phase" and datapoint.value_int == 5
+              - set(datapoint.value_int, 1) where metric.name == "k8s.pod.phase"
+          - statements:
+              - set(metric.description, "Runner pods by scale set and phase") where metric.name == "k8s.pod.phase"
+              - set(metric.name, "errand.runner.pods") where metric.name == "k8s.pod.phase"
+          - statements:
+              - keep_keys(resource.attributes, [])
+              - set(resource.attributes["service.name"], "errand")
+              - set(resource.attributes["service.version"], {{ $.Chart.Version | quote }})
+              - set(resource.attributes["k8s.cluster.name"], {{ .clusterName | quote }})
+              - set(resource.attributes["deployment.environment.name"], {{ .environment | quote }})
+          - statements:
+              - set(scope.name, "errand")
+              - set(scope.version, "")
+      # cicd.worker.count is the one OpenTelemetry CI/CD metric that ARC's gauges match.
+      metrics_transform:
+        transforms:
+          {{- range $state, $gauge := dict "available" "gha_idle_runners" "busy" "gha_busy_runners" }}
+          - include: {{ $gauge }}
+            action: insert
+            new_name: cicd.worker.count
+            operations:
+              - { action: add_label, new_label: cicd.worker.state, new_value: {{ $state }} }
+          {{- end }}
+      # Every resource is the same by now. Merging them lets the pods be summed.
+      groupbyattrs: {}
+      transform/sum:
+        error_mode: propagate
+        metric_statements:
+          - statements:
+              - aggregate_on_attributes("sum") where metric.name == "errand.runner.pods"
+    exporters:
+      otlp_http:
+        endpoint: {{ $endpoint | quote }}
+        {{- if .otlp.secret }}
+        headers:
+          {{ .otlp.header }}: ${env:OTLP_HEADER_VALUE}
+        {{- end }}
+    extensions:
+      health_check:
+        endpoint: 0.0.0.0:13133
+    service:
+      extensions: [health_check]
+      pipelines:
+        metrics:
+          receivers: [prometheus, k8s_cluster]
+          processors: [memory_limiter, filter, transform, metrics_transform, groupbyattrs, transform/sum]
+          exporters: [otlp_http]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: errand-collector
+  labels: {{- toYaml $labels | nindent 4 }}
+spec:
+  replicas: 1
+  strategy: { type: Recreate }
+  selector:
+    matchLabels: {{- toYaml $labels | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- toYaml $labels | nindent 8 }}
+      annotations:
+        checksum/config: {{ printf "%s %s" $.Chart.Version (toYaml .) | sha256sum }}
+    {{- $container := dict
+      "name" "collector"
+      "image" .image
+      "args" (list "--config=/etc/errand/config.yaml")
+      "resources" .resources
+      "readinessProbe" (dict "httpGet" (dict "path" "/" "port" 13133))
+      "livenessProbe" (dict "httpGet" (dict "path" "/" "port" 13133))
+      "securityContext" (dict "allowPrivilegeEscalation" false "readOnlyRootFilesystem" true "runAsNonRoot" true "capabilities" (dict "drop" (list "ALL")))
+      "volumeMounts" (list (dict "name" "config" "mountPath" "/etc/errand" "readOnly" true)) }}
+    {{- with .otlp.secret }}
+    {{- $_ := set $container "env" (list (dict "name" "OTLP_HEADER_VALUE" "valueFrom" (dict "secretKeyRef" (dict "name" . "key" "header-value")))) }}
+    {{- end }}
+    {{- $spec := dict
+      "serviceAccountName" "errand-collector"
+      "containers" (list $container)
+      "volumes" (list (dict "name" "config" "configMap" (dict "name" "errand-collector"))) }}
+    spec: {{- mergeOverwrite $spec (deepCopy .pod) | toYaml | nindent 6 }}
+{{- end }}
+{{- end }}

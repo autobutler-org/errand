@@ -1,17 +1,16 @@
 # Upstream gha-runner-scale-set values for the runner in
-# charts/errand/ci/values.yaml, taken from autobutler-org/iac's
-# arm-small-quark-backend with requests spelled out, and with the errand- names
+# charts/errand/ci/values.yaml, with requests spelled out, and with the errand- names
 # this chart gives the scale set and controller service account. make drift
 # renders both and diffs.
 githubConfigUrl: https://github.com/autobutler-org
 githubConfigSecret: github-app-private-key
-runnerScaleSetName: errand-arm-small-quark-backend
+runnerScaleSetName: errand-x64
 runnerGroup: errand
 controllerServiceAccount:
   name: errand-controller
   namespace: ci-runners
 minRunners: 0
-maxRunners: 100
+maxRunners: 1
 containerMode:
   type: dind
 listenerTemplate:
@@ -28,13 +27,13 @@ template:
   spec:
     resources:
       limits:
-        cpu: 875m
-        memory: 2.5Gi
+        cpu: 3500m
+        memory: 5Gi
       requests:
-        cpu: 875m
-        memory: 2.5Gi
+        cpu: 3500m
+        memory: 5Gi
     nodeSelector:
-      kubernetes.io/arch: arm64
+      kubernetes.io/arch: amd64
       ci.autobutler.org/runner: "true"
     tolerations:
       - key: ci.autobutler.org/runner
@@ -42,18 +41,18 @@ template:
         value: "true"
         effect: NoSchedule
     volumes:
-      - name: acr-login
+      - name: runner-hooks
         configMap:
-          name: acr-login
+          name: runner-hooks
           defaultMode: 0755
     containers:
       - name: runner
-        image: autobutlerci.azurecr.io/quark/ci-backend:latest
+        image: ghcr.io/autobutler-org/quark/ci-backend:latest
         imagePullPolicy: Always
         command: ["/home/runner/run.sh"]
         env:
           - name: ACTIONS_RUNNER_HOOK_JOB_STARTED
-            value: /home/runner/hooks/acr-login.sh
+            value: /home/runner/hooks/job-started.sh
         volumeMounts:
-          - name: acr-login
+          - name: runner-hooks
             mountPath: /home/runner/hooks

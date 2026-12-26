@@ -1,6 +1,8 @@
 suite: notes
 templates:
   - templates/NOTES.txt
+set:
+  telemetry.enabled: false
 tests:
   - it: lists the runner labels
     set:

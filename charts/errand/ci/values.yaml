@@ -1,4 +1,4 @@
-# One runner shaped like autobutler-org/iac's arm-small-quark-backend. make
+# One runner that sets every kind of field. make
 # lint, validate and drift render with it; drift/upstream-values.yaml is the
 # same runner in upstream gha-runner-scale-set's terms.
 gha-runner-scale-set-controller:
@@ -23,24 +23,31 @@ defaults:
         value: "true"
         effect: NoSchedule
     volumes:
-      - name: acr-login
+      - name: runner-hooks
         configMap:
-          name: acr-login
+          name: runner-hooks
           defaultMode: 0755
   container:
     imagePullPolicy: Always
     env:
       - name: ACTIONS_RUNNER_HOOK_JOB_STARTED
-        value: /home/runner/hooks/acr-login.sh
+        value: /home/runner/hooks/job-started.sh
     volumeMounts:
-      - name: acr-login
+      - name: runner-hooks
         mountPath: /home/runner/hooks
   listener:
     tolerations: *system
 
 runners:
-  - label: arm-small-quark-backend
-    arch: arm64
-    image: autobutlerci.azurecr.io/quark/ci-backend:latest
+  - label: x64
+    arch: amd64
+    maxRunners: 1
+    image: ghcr.io/autobutler-org/quark/ci-backend:latest
     resources:
-      limits: { cpu: 875m, memory: 2.5Gi }
+      limits: { cpu: 3500m, memory: 5Gi }
+
+telemetry:
+  clusterName: ci
+  environment: test
+  otlp:
+    endpoint: http://prometheus:9090/api/v1/otlp
