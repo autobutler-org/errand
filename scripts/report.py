@@ -155,7 +155,7 @@ def render(jobs_by_repo, metric, start, end):
     by_label, by_repo = defaultdict(list), defaultdict(list)
     for repo, jobs in jobs_by_repo.items():
         for job in jobs:
-            label = ",".join(job["labels"])
+            label = ",".join(job["labels"]) or "(none)"
             by_label[label].append(job)
             by_repo[(*repo.split("/"), label)].append(job)
 
