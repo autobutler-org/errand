@@ -73,6 +73,12 @@ data:
                 # ARC leaves the scale set out of its job metrics.
                 - source_labels: [__meta_kubernetes_pod_label_actions_github_com_scale_set_name]
                   target_label: scale_set
+                # Becomes service.instance.id. See transform below.
+                - source_labels: [component]
+                  target_label: instance
+                - source_labels: [scale_set]
+                  regex: (.+)
+                  target_label: instance
               metric_relabel_configs:
                 - source_labels: [__name__]
                   regex: gha_.*
@@ -98,6 +104,8 @@ data:
                   replacement: kubelet
                 - source_labels: [__meta_kubernetes_node_name]
                   target_label: node
+                - source_labels: [node]
+                  target_label: instance
               metric_relabel_configs:
                 - source_labels: [__name__]
                   regex: node_cpu_usage_seconds_total|node_memory_working_set_bytes
@@ -139,7 +147,11 @@ data:
               - set(metric.description, "Runner pods by scale set and phase") where metric.name == "k8s.pod.phase"
               - set(metric.name, "errand.runner.pods") where metric.name == "k8s.pod.phase"
           - statements:
-              - keep_keys(resource.attributes, [])
+              # Each source keeps its own service.instance.id. The kubelet dates its samples
+              # up to 15 s back, so with one shared identity a backend that wants samples in
+              # order, such as Prometheus, rejects the whole batch.
+              - keep_keys(resource.attributes, ["service.instance.id"])
+              - set(resource.attributes["service.instance.id"], "cluster") where resource.attributes["service.instance.id"] == nil
               - set(resource.attributes["service.name"], "errand")
               - set(resource.attributes["service.version"], {{ $.Chart.Version | quote }})
               - set(resource.attributes["k8s.cluster.name"], {{ .clusterName | quote }})
@@ -157,7 +169,7 @@ data:
             operations:
               - { action: add_label, new_label: cicd.worker.state, new_value: {{ $state }} }
           {{- end }}
-      # Every resource is the same by now. Merging them lets the pods be summed.
+      # Every pod has the same resource by now. Merging them lets the pods be summed.
       groupbyattrs: {}
       transform/sum:
         error_mode: propagate

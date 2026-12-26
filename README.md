@@ -90,8 +90,8 @@ and namespace come from this release, so nothing calls `lookup`.
 
 One OpenTelemetry Collector reads the ARC controller and listeners, each node's kubelet and the
 Kubernetes API, and sends metrics over OTLP. It sends no logs or traces, and no job names, branches,
-pod names or environment variables. Every metric carries `service.name=errand`, `service.version`,
-`k8s.cluster.name` and `deployment.environment.name`.
+pod names or environment variables. Every metric carries `service.name=errand`, `service.instance.id`
+(the scale set, node or component it came from), `service.version`, `k8s.cluster.name` and `deployment.environment.name`.
 
 These PromQL queries come from [`test/queries.txt`](test/queries.txt), and `make e2e` runs each one.
 Widen `[5m]` to suit, for example `[28d]` for an objective. Backends name metrics slightly
