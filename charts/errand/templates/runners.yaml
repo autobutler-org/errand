@@ -14,17 +14,14 @@ and that is also its runs-on label.
 {{- if not (kindIs "string" .Values.github.secret) }}
 {{- fail "github.secret must name an existing Secret" }}
 {{- end }}
+{{- $seen := list }}
 {{- range $runner := .Values.runners }}
 {{- $r := mergeOverwrite (deepCopy $.Values.defaults) (deepCopy $runner) }}
 {{- $label := required "every runner needs a label" $r.label }}
-{{- if hasPrefix "errand-" $label }}
-{{- fail (printf "label %s already starts with errand-; write %s, the chart adds the prefix" $label (trimPrefix "errand-" $label)) }}
-{{- end }}
+{{- include "errand.validateRunner" (dict "runner" $runner "merged" $r "label" $label "seen" $seen) }}
+{{- $seen = append $seen $label }}
 {{- if not (has $r.containerMode (list "dind" "")) }}
 {{- fail (printf "runner %s: containerMode must be dind or empty" $label) }}
-{{- end }}
-{{- if kindIs "invalid" $r.maxRunners }}
-{{- fail (printf "runner %s: set maxRunners to the number of jobs the nodes can hold" $label) }}
 {{- end }}
 {{- $limits := default dict $r.resources.limits }}
 {{- $spec := dict "resources" (dict "limits" $limits "requests" (merge (default dict $r.resources.requests) $limits)) }}
