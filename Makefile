@@ -28,7 +28,7 @@ CI_VALUES := $(CHART)/ci/values.yaml
 ARC_VERSION := $(shell awk '/^appVersion:/ {gsub(/"/, "", $$2); print $$2}' $(CHART)/Chart.yaml)
 UPSTREAM := bin/gha-runner-scale-set-$(ARC_VERSION)/gha-runner-scale-set
 
-.PHONY: help tools doctor deps lint template validate test drift check e2e package push clean
+.PHONY: help tools doctor deps lint template validate test unit report drift check e2e package push clean
 
 help: ## show this help
 	@grep -E '^[a-z0-9]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-10s %s\n", $$1, $$2}'
@@ -78,6 +78,7 @@ doctor: ## check prerequisites and print the fix for anything missing
 	@ok=1; \
 	command -v curl >/dev/null || { echo "missing curl: install it with your package manager"; ok=0; }; \
 	command -v tar >/dev/null || { echo "missing tar: install it with your package manager"; ok=0; }; \
+	python3 -c 'from datetime import UTC' 2>/dev/null || { echo "missing python3 3.11 or newer: install it with your package manager"; ok=0; }; \
 	[ -x bin/helm-$(HELM_VERSION) ] || { echo "missing helm $(HELM_VERSION): run 'make tools'"; ok=0; }; \
 	[ -x bin/kubeconform-$(KUBECONFORM_VERSION) ] || { echo "missing kubeconform $(KUBECONFORM_VERSION): run 'make tools'"; ok=0; }; \
 	[ -f bin/helm-unittest-$(HELM_UNITTEST_VERSION)/plugin.yaml ] || { echo "missing helm-unittest $(HELM_UNITTEST_VERSION): run 'make tools'"; ok=0; }; \
@@ -103,6 +104,13 @@ validate: deps $(KUBECONFORM) ## validate rendered manifests with kubeconform
 test: deps $(HELM_UNITTEST) ## run the helm-unittest suites in charts/errand/tests
 	$(HELM) unittest $(CHART)
 
+unit: ## test the job report script on recorded GitHub data
+	python3 test/test_report.py
+
+REPOS := autobutler-org/quark
+report: ## print yesterday's job report for REPOS (needs GH_TOKEN)
+	@python3 scripts/report.py $(REPOS)
+
 $(UPSTREAM)/Chart.yaml: | $(HELM)
 	$(HELM) pull oci://ghcr.io/actions/actions-runner-controller-charts/gha-runner-scale-set --version $(ARC_VERSION) --untar --untardir $(dir $(UPSTREAM))
 
@@ -116,7 +124,7 @@ drift: deps $(UPSTREAM)/Chart.yaml ## diff one runner against upstream gha-runne
 	  <($(call DRIFT_RENDER,$(CHART) --show-only templates/runners.yaml --set telemetry.enabled=false,$(CI_VALUES)))
 	@echo "no drift from gha-runner-scale-set $(ARC_VERSION)"
 
-check: lint validate test drift ## lint, validate, test and diff against upstream (what CI runs)
+check: lint validate test unit drift ## lint, validate, test and diff against upstream (what CI runs)
 
 e2e: deps ## install on a throwaway kind cluster and run every query in test/queries.txt
 	HELM="$(CURDIR)/$(HELM)" test/telemetry.bash
