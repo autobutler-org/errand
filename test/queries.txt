@@ -1,0 +1,16 @@
+# The golden signals and objectives, as PromQL. test/telemetry.bash runs every line.
+# signal | question | query
+latency | share of jobs that started within 60 s of assignment | sum by (scale_set) (rate(gha_job_startup_duration_seconds_bucket{le=~"60(.0)?"}[5m])) / sum by (scale_set) (rate(gha_job_startup_duration_seconds_count[5m]))
+latency | share of jobs that started within 5 min of assignment | sum by (scale_set) (rate(gha_job_startup_duration_seconds_bucket{le=~"300(.0)?"}[5m])) / sum by (scale_set) (rate(gha_job_startup_duration_seconds_count[5m]))
+latency | p90 run time in seconds | histogram_quantile(0.9, sum by (scale_set, le) (rate(gha_job_execution_duration_seconds_bucket[5m])))
+traffic | jobs finished per second | sum by (scale_set, repository) (rate(gha_completed_jobs_total[5m]))
+traffic | minutes used per hour | sum by (scale_set, repository) (rate(gha_job_execution_duration_seconds_sum[5m])) * 60
+errors | runners that failed to start (infrastructure) | sum by (scale_set) (gha_controller_failed_ephemeral_runners)
+errors | jobs that ended in failure (tests or infrastructure) | sum by (scale_set) (rate(gha_completed_jobs_total{job_result="failed"}[5m]))
+saturation | jobs waiting for a runner | sum by (scale_set) (gha_assigned_jobs - gha_running_jobs)
+saturation | runner pods waiting for a node | sum by (scale_set) (errand_runner_pods{phase="pending"})
+saturation | busy runners against the maximum | sum by (scale_set) (gha_busy_runners) / sum by (scale_set) (gha_max_runners)
+saturation | node CPU used, 0 to 1 | sum by (node) (rate(node_cpu_usage_seconds_total[5m])) / sum by (node) (k8s_node_allocatable_cpu)
+saturation | node memory used, 0 to 1 | sum by (node) (node_memory_working_set_bytes) / sum by (node) (k8s_node_allocatable_memory_bytes)
+availability | listeners up | sum by (scale_set) (up{component="runner-scale-set-listener"})
+availability | controller up | sum(up{component="controller-manager"})

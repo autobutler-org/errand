@@ -1,0 +1,49 @@
+suite: telemetry
+templates:
+  - templates/telemetry.yaml
+release:
+  namespace: ci-runners
+set:
+  telemetry.otlp.endpoint: https://otlp.example.com
+tests:
+  - it: requires an endpoint
+    set:
+      telemetry.otlp.endpoint: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: telemetry.otlp.endpoint is required
+
+  - it: renders nothing when disabled
+    set:
+      telemetry: { enabled: false, otlp: { endpoint: "" } }
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: runs one collector with read access to kubelet metrics only
+    asserts:
+      - equal:
+          path: spec.replicas
+          value: 1
+        documentSelector: { path: kind, value: Deployment }
+      - notExists:
+          path: spec.template.spec.containers[0].env
+        documentSelector: { path: kind, value: Deployment }
+      - equal:
+          path: rules[0]
+          value: { apiGroups: [""], resources: [nodes/metrics], verbs: [get] }
+        documentSelector: { path: kind, value: ClusterRole }
+
+  - it: reads the header value from a Secret
+    set:
+      telemetry.otlp.secret: otlp
+      telemetry.otlp.header: X-Api-Key
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].env[0].valueFrom.secretKeyRef
+          value: { name: otlp, key: header-value }
+        documentSelector: { path: kind, value: Deployment }
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: 'X-Api-Key: \$\{env:OTLP_HEADER_VALUE\}'
+        documentSelector: { path: kind, value: ConfigMap }

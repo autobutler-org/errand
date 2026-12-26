@@ -4,6 +4,12 @@ gha-runner-scale-set-controller:
   # Names the controller and everything it creates errand-controller*,
   # whatever the release is called.
   fullnameOverride: errand-controller
+  # Prometheus endpoints on the controller and listener pods. The collector
+  # below scrapes them; nothing else exposes them.
+  metrics:
+    controllerManagerAddr: ":8080"
+    listenerAddr: ":8080"
+    listenerEndpoint: /metrics
 
 # Shared by every runner scale set.
 github:
@@ -27,7 +33,10 @@ defaults:
       cpu: 3500m
       memory: 10Gi
   minRunners: 0
-  maxRunners: 100
+  # Required, here or on every runner. ARC accepts this many jobs from GitHub at
+  # once whether or not the cluster has room, so set it to what the nodes hold.
+  # Jobs over the limit wait in GitHub's queue.
+  maxRunners: null
   # dind, or "" for upstream's default mode. Kubernetes mode is not supported.
   containerMode: dind
   # Raw runner pod spec: nodeSelector, tolerations, volumes, and so on.
@@ -41,9 +50,38 @@ defaults:
 # One runner scale set per entry, named errand-<label>. Jobs use
 # runs-on: errand-<label>. Write the label without the errand- prefix; the
 # chart adds it. arch, when set, becomes the kubernetes.io/arch nodeSelector.
-#   - label: arm-small-quark-backend
-#     arch: arm64
-#     image: autobutlerci.azurecr.io/quark/ci-backend:latest
+#   - label: x64
+#     arch: amd64
+#     maxRunners: 2
+#   - label: x64-large
+#     arch: amd64
+#     maxRunners: 1
 #     resources:
-#       limits: { cpu: 875m, memory: 2.5Gi }
+#       limits: { cpu: 15000m, memory: 26Gi }
 runners: []
+
+# One OpenTelemetry Collector that scrapes ARC, the kubelets and the Kubernetes
+# API and sends metrics over OTLP/HTTP. No logs or traces.
+telemetry:
+  enabled: true
+  image: ghcr.io/open-telemetry/opentelemetry-collector-releases/opentelemetry-collector-k8s:0.167.0
+  # k8s.cluster.name and deployment.environment.name on every metric.
+  clusterName: errand
+  environment: production
+  otlp:
+    # Base URL, such as https://otlp.example.com. /v1/metrics is appended.
+    # Required unless telemetry.enabled is false.
+    endpoint: ""
+    # Existing Secret in the release namespace whose header-value key holds the
+    # complete value of the header below, such as "Bearer abc". Empty sends none.
+    secret: ""
+    header: Authorization
+  # Most kubelets serve a self-signed certificate. Set this to false where the
+  # cluster CA signs them, as k3s does.
+  kubeletInsecureSkipVerify: true
+  # One replica only: two would each scrape everything.
+  resources:
+    requests: { cpu: 50m, memory: 128Mi }
+    limits: { memory: 256Mi }
+  # Raw pod spec: nodeSelector, tolerations, and so on.
+  pod: {}
