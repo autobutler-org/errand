@@ -67,6 +67,10 @@
         },
         "listener": {
           "type": "object"
+        },
+        "dindImage": {
+          "type": "string",
+          "minLength": 1
         }
       }
     },
@@ -123,6 +127,10 @@
           },
           "listener": {
             "type": "object"
+          },
+          "dindImage": {
+            "type": "string",
+            "minLength": 1
           }
         }
       }

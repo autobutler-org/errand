@@ -11,6 +11,9 @@ set:
     secret: github-app-private-key
     runnerGroup: errand
   defaults.maxRunners: 2
+  # Fixed here so an update to the default images does not touch these tests.
+  defaults.image: example.com/runner:1
+  defaults.dindImage: example.com/dind:1
   telemetry.enabled: false
 tests:
   - it: renders only the controller when runners is empty
@@ -58,13 +61,13 @@ tests:
                 serviceAccountName: errand-x64-gha-rs-no-permission
                 initContainers:
                   - name: init-dind-externals
-                    image: ghcr.io/actions/actions-runner:2.339.1
+                    image: example.com/runner:1
                     command: ["cp"]
                     args: ["-r", "/home/runner/externals/.", "/home/runner/tmpDir/"]
                     volumeMounts:
                       - { name: dind-externals, mountPath: /home/runner/tmpDir }
                   - name: dind
-                    image: docker:dind
+                    image: example.com/dind:1
                     args:
                       - dockerd
                       - --host=unix:///var/run/docker.sock
@@ -87,7 +90,7 @@ tests:
                 containers:
                   - name: runner
                     command: [/home/runner/run.sh]
-                    image: ghcr.io/actions/actions-runner:2.339.1
+                    image: example.com/runner:1
                     env:
                       - { name: DOCKER_HOST, value: "unix:///var/run/docker.sock" }
                       - { name: RUNNER_WAIT_FOR_DOCKER_IN_SECONDS, value: "120" }
@@ -262,7 +265,7 @@ tests:
           value: errand-x64
       - equal:
           path: spec.template.spec.containers[0].image
-          value: ghcr.io/actions/actions-runner:2.339.1
+          value: example.com/runner:1
         documentSelector:
           path: metadata.name
           value: errand-x64
