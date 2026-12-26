@@ -1,0 +1,178 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "errand values",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "global": {
+      "type": "object"
+    },
+    "gha-runner-scale-set-controller": {
+      "type": "object"
+    },
+    "github": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "configUrl": {
+          "type": "string"
+        },
+        "secret": {
+          "description": "Name of an existing Secret"
+        },
+        "runnerGroup": {
+          "type": "string"
+        }
+      }
+    },
+    "defaults": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "image": {
+          "type": "string",
+          "minLength": 1
+        },
+        "resources": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "limits": {
+              "type": "object"
+            },
+            "requests": {
+              "type": "object"
+            }
+          }
+        },
+        "minRunners": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "maxRunners": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "containerMode": {
+          "type": "string"
+        },
+        "pod": {
+          "type": "object"
+        },
+        "container": {
+          "type": "object"
+        },
+        "listener": {
+          "type": "object"
+        }
+      }
+    },
+    "runners": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "description": "Unknown keys are rejected by the templates, which can name the runner.",
+        "properties": {
+          "label": {
+            "type": "string"
+          },
+          "arch": {
+            "enum": [
+              "amd64",
+              "arm64"
+            ]
+          },
+          "image": {
+            "type": "string",
+            "minLength": 1
+          },
+          "resources": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "limits": {
+                "type": "object"
+              },
+              "requests": {
+                "type": "object"
+              }
+            }
+          },
+          "minRunners": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "maxRunners": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "containerMode": {
+            "type": "string"
+          },
+          "pod": {
+            "type": "object"
+          },
+          "container": {
+            "type": "object"
+          },
+          "listener": {
+            "type": "object"
+          }
+        }
+      }
+    },
+    "telemetry": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "image": {
+          "type": "string",
+          "minLength": 1
+        },
+        "clusterName": {
+          "type": "string",
+          "minLength": 1
+        },
+        "environment": {
+          "type": "string",
+          "minLength": 1
+        },
+        "otlp": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "endpoint": {
+              "type": "string",
+              "pattern": "^(https?://.+)?$"
+            },
+            "secret": {
+              "type": "string"
+            },
+            "header": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9-]+$"
+            }
+          }
+        },
+        "kubeletInsecureSkipVerify": {
+          "type": "boolean"
+        },
+        "resources": {
+          "type": "object"
+        },
+        "pod": {
+          "type": "object"
+        }
+      }
+    }
+  }
+}
