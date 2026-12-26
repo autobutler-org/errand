@@ -1,0 +1,30 @@
+---
+name: report
+
+on:
+  schedule:
+    - cron: "17 2 * * *"
+  workflow_dispatch:
+    inputs:
+      repos:
+        description: Public repositories to read, separated by spaces
+        default: autobutler-org/quark
+
+permissions:
+  contents: read
+
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    # Waiting for the hourly API limit can take most of this.
+    timeout-minutes: 330
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Report yesterday's jobs
+        shell: bash # with pipefail, so tee does not hide a failure
+        env:
+          GH_TOKEN: ${{ secrets.REPORT_GH_TOKEN || github.token }}
+          PROMETHEUS_URL: ${{ vars.PROMETHEUS_URL }}
+          PROMETHEUS_AUTHORIZATION: ${{ secrets.PROMETHEUS_AUTHORIZATION }}
+          REPOS: ${{ inputs.repos || 'autobutler-org/quark' }}
+        run: make --no-print-directory report REPOS="$REPOS" | tee -a "$GITHUB_STEP_SUMMARY"

@@ -121,11 +121,36 @@ differently when they translate OTLP.
 - `cicd.worker.count`, by `cicd.worker.state`, follows the OpenTelemetry CI/CD conventions. ARC's
   other metrics keep their own names.
 
+## Job report
+
+ARC's metrics miss time in GitHub's queue, and their counters reset when a listener restarts.
+[`scripts/report.py`](scripts/report.py) reads GitHub's own job records instead and prints one UTC day:
+queue percentiles and the objective, infrastructure failures, and minutes by organization, repository
+and label.
+
+```bash
+export GH_TOKEN="$(gh auth token)"
+scripts/report.py my-org/my-repo --day 2026-10-31   # the default day is yesterday
+```
+
+- A job counts on the day it finished, and once for each time it ran. Skipped jobs are left out.
+- Queue time runs from the job's creation to its start. A job canceled before it got a runner has no
+  queue time, so it is counted under "never got a runner" instead.
+- A failure is infrastructure when no step failed, or when "Set up job", "Set up runner" or
+  "Initialize containers" did.
+- With `PROMETHEUS_URL` set to a PromQL API, and `PROMETHEUS_AUTHORIZATION` if it needs a header, the
+  report shows its minutes minus those of `gha_job_execution_duration_seconds_sum` for each `errand-` label.
+
+The [`report`](.github/workflows/report.yaml) workflow runs it daily and writes to the run's summary,
+which anyone can read, so list only public repositories there. Until the `PROMETHEUS_URL` variable is
+set on this repository, it says that the minutes were not compared. The workflow's own token allows
+1,000 API requests an hour, and the script waits when it runs out; a `REPORT_GH_TOKEN` secret raises that.
+
 ## Usage
 
 Run `make help` for the targets. `make tools` downloads the pinned helm, kubeconform and
 helm-unittest into `bin/`; `make check` lints the chart, validates the rendered manifests
-(ARC's CRDs included), runs the unit tests in `charts/errand/tests/`, and runs `make drift`,
+(ARC's CRDs included), runs the unit tests in `charts/errand/tests/` and `test/test_report.py`, and runs `make drift`,
 which diffs one runner against upstream `gha-runner-scale-set` at the chart's appVersion.
 CI runs the same thing, and `make e2e`, which needs Docker and kind.
 `make doctor` reports anything missing and how to fix it.
