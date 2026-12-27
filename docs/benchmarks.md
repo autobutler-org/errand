@@ -114,6 +114,55 @@ set `GOBIN` to a directory jobs cannot write.
   [quark#5690](https://github.com/autobutler-org/quark/pull/5690), and PostgreSQL's lock space in B
   ([quark#5685](https://github.com/autobutler-org/quark/issues/5685)). Both were in round 0 too.
 
+## Round 2: tools where the setup actions look
+
+2026-12-27, 11:01 to 12:07. The tests of round 1, on the images of
+[quark#5692](https://github.com/autobutler-org/quark/pull/5692): Go, Node and Flutter are in `/opt/hostedtoolcache`, and
+the images have `zstd`, which `actions/cache` needs to read what a GitHub-hosted runner saved.
+[A](https://github.com/autobutler-org/quark/actions/runs/52098643088) started with no Go cache and
+[B](https://github.com/autobutler-org/quark/actions/runs/52101986175) right after it.
+
+Seconds for the whole run, added up over its jobs:
+
+| Step | Round 0 | Round 1 B | Round 2 A | Round 2 B |
+|---|---|---|---|---|
+| Setup Flutter, 6 jobs | 394 | 694 | 95 | 95 |
+| Setup Go, 15 jobs | 890 | 1,086 | 94, no cache | 290, cache in 9 jobs |
+| Setup Node with `npm ci`, 6 jobs | 378 | 376 | 308 | 317 |
+| Fetch RAW samples, 7 jobs | 246 | 248 | 247 | 75 |
+
+| Job | Round 1 B | A | B |
+|---|---|---|---|
+| api-chaos | 111 s | 249 s | 141 s |
+| power-cut | 402 s | 328 s | 316 s |
+| test-backend-race 1/5 | 905 s | 1,102 s | 847 s |
+| test-backend-race 2/5 | 879 s | 941 s | 823 s |
+| test-backend-race 3/5 | 1,258 s | 1,212 s | 1,073 s |
+| test-backend-race 4/5 | 788 s, failed | 744 s, failed | 620 s, failed |
+| test-backend-race 5/5 | 708 s | 738 s | 657 s |
+| test-backend-suite | 1,610 s, failed | 1,461 s, failed | 1,881 s |
+| test-multiinstance | 296 s | 477 s | 272 s |
+| test-postgres | 905 s | 869 s | 808 s |
+| test-frontend, app 1/3 | 1,192 s | 1,107 s | 1,053 s |
+| test-frontend, app 2/3 | 1,258 s | 1,111 s | 1,005 s |
+| test-frontend, app 3/3 | 1,193 s | 997 s | 1,034 s |
+| test-frontend, other packages | 586 s | 566 s | 486 s |
+| test-frontend, quark_widgets 1/2 | 757 s | 578 s | 564 s |
+| test-frontend, quark_widgets 2/2 | 728 s | 556 s | 702 s |
+
+- **Machine time:** 218 minutes for A and 205 for B, against 227 for round 1 with caches and 275 without.
+- **Start to finish:** 29 minutes for A, whose longest job failed early, and 35 for B.
+- **GitHub's cache lost the Go cache in 23 minutes.** A saved it at 11:08 and B's first jobs did not find it at 11:31.
+  Quark is at GitHub's 10 GB limit, so new entries push each other out. Six of B's Go jobs started without it, and their
+  build steps took about 90 s where the others took 22 s. A cache in the cluster would not have this limit.
+- **Saving is mostly wasted.** All the Go jobs use one key. In A each packed its cache at the end, up to 131 s, and one
+  could store it. Whichever job is first also decides what the others get.
+- **What is left in setup** is `npm ci`, about 47 s in each frontend job, and PostgreSQL's client from apt, about 23 s in
+  each of 7 jobs.
+- **Failures:** the HEIC time limit in race 4/5 again, and in A a 10 second limit in
+  `TestCloneManyOverlappingStrokesStayLinearAndBounded` (both are in
+  [quark#5685](https://github.com/autobutler-org/quark/issues/5685) or fixed on `main`).
+
 ## Several Flutter compilers in one job
 
 2026-12-27, 08:07 to 08:41, while round 0 was finishing. Quark branch `5548_errand-parts-2`, which adds
