@@ -1,0 +1,26 @@
+# A Docker Hub mirror, and a node-local cache each for pull requests and main.
+# The README's Caches section explains the GitHub settings this depends on.
+github:
+  configUrl: https://github.com/my-org   # your organization
+  secret: github-app
+  runnerGroup: errand                    # open to every workflow of the repository
+
+defaults:
+  maxRunners: 2
+  dockerHubMirror: https://mirror.example.com
+
+runners:
+  # Pull requests. They can fill this cache with anything, so main never reads it.
+  - label: app
+    cache: { repository: my-org/app, trust: untrusted }
+    pod:
+      nodeSelector: { errand.autobutler.org/trust: untrusted }
+  # main only: its own runner group, limited to workflows pinned to main, and its own nodes.
+  - label: app-main
+    runnerGroup: errand-main
+    cache: { repository: my-org/app, trust: trusted }
+    pod:
+      nodeSelector: { errand.autobutler.org/trust: trusted }
+
+telemetry:
+  enabled: false

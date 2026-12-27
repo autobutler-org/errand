@@ -5,7 +5,7 @@ index only. Takes runner (the raw entry), merged (with defaults), label and seen
 */}}
 {{- define "errand.validateRunner" -}}
 {{- $label := .label }}
-{{- $known := list "label" "arch" "image" "dindImage" "resources" "minRunners" "maxRunners" "containerMode" "pod" "container" "listener" }}
+{{- $known := list "label" "arch" "image" "dindImage" "resources" "minRunners" "maxRunners" "containerMode" "dockerHubMirror" "runnerGroup" "cache" "pod" "container" "listener" }}
 {{- range $key := keys .runner | sortAlpha }}
 {{- if not (has $key $known) }}
 {{- fail (printf "runner %s: unknown key %s. Use one of: %s" $label $key (join ", " $known)) }}
@@ -32,6 +32,45 @@ index only. Takes runner (the raw entry), merged (with defaults), label and seen
 {{- if $limit }}
 {{- if gt (include "errand.quantity" $request | float64) (include "errand.quantity" $limit | float64) }}
 {{- fail (printf "runner %s: the %s request %v is above its limit %v; lower the request or raise the limit" $label $name $request $limit) }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}
+
+{{- /*
+Keeps every other runner away from a trusted cache. The runner group decides who
+can ask for the label. The nodes matter too, because a job with Docker is root on
+its node and can write to any directory there. A runner counts as trusted only
+when its own cache says so.
+*/}}
+{{- define "errand.validateTrust" -}}
+{{- $runners := list }}
+{{- range .Values.runners }}
+{{- $r := mergeOverwrite (deepCopy $.Values.defaults) (deepCopy .) }}
+{{- $nodes := mergeOverwrite (ternary (dict "kubernetes.io/arch" $r.arch) dict (not (empty $r.arch))) (default dict $r.pod.nodeSelector) }}
+{{- $group := default $.Values.github.runnerGroup $r.runnerGroup | default "Default" | lower }}
+{{- $runners = append $runners (dict "label" $r.label "trusted" (eq (dig "cache" "trust" "" $r) "trusted") "group" $group "nodes" $nodes) }}
+{{- end }}
+{{- range $main := $runners }}
+{{- if $main.trusted }}
+{{- if eq $main.group "default" }}
+{{- fail (printf "runner %s: a trusted cache needs its own runnerGroup, limited to workflows pinned to main; the Default group is open to pull requests" $main.label) }}
+{{- end }}
+{{- range $other := $runners }}
+{{- if not $other.trusted }}
+{{- if eq $main.group $other.group }}
+{{- fail (printf "runner %s: its cache is trusted, but runner %s shares its runner group %s; give one of them another runnerGroup" $main.label $other.label $main.group) }}
+{{- end }}
+{{- $apart := false }}
+{{- range $key, $value := $main.nodes }}
+{{- if and (hasKey $other.nodes $key) (ne (toString $value) (toString (get $other.nodes $key))) }}
+{{- $apart = true }}
+{{- end }}
+{{- end }}
+{{- if not $apart }}
+{{- fail (printf "runner %s: its cache is trusted, but runner %s can run on the same nodes and take them over; give both a pod.nodeSelector with the same key and different values" $main.label $other.label) }}
+{{- end }}
+{{- end }}
 {{- end }}
 {{- end }}
 {{- end }}

@@ -1,0 +1,183 @@
+suite: mirror and node cache
+templates:
+  - templates/runners.yaml
+set:
+  github: { configUrl: https://github.com/my-org, secret: github-app, runnerGroup: errand }
+  defaults.maxRunners: 2
+  defaults.image: example.com/runner:1
+  telemetry.enabled: false
+tests:
+  - it: passes the mirror to the Docker daemon
+    set:
+      defaults.dockerHubMirror: http://mirror.example.com:5000
+      runners: [{ label: x64 }, { label: other, dockerHubMirror: "https://other.example.com" }, { label: none, dockerHubMirror: "" }]
+    asserts:
+      - equal:
+          path: spec.template.spec.initContainers[1].args
+          value:
+            - dockerd
+            - --host=unix:///var/run/docker.sock
+            - --group=$(DOCKER_GROUP_GID)
+            - --registry-mirror=http://mirror.example.com:5000
+        documentSelector: { path: metadata.name, value: errand-x64 }
+      - contains:
+          path: spec.template.spec.initContainers[1].args
+          content: --registry-mirror=https://other.example.com
+        documentSelector: { path: metadata.name, value: errand-other }
+      - lengthEqual:
+          path: spec.template.spec.initContainers[1].args
+          count: 3
+        documentSelector: { path: metadata.name, value: errand-none }
+
+  - it: passes the mirror on Kubernetes older than 1.29, where dind is a plain container
+    capabilities: { majorVersion: 1, minorVersion: 28 }
+    set:
+      defaults.dockerHubMirror: https://mirror.example.com
+      runners: [{ label: x64 }]
+    documentSelector: { path: kind, value: AutoscalingRunnerSet }
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[1].args
+          content: --registry-mirror=https://mirror.example.com
+
+  - it: rejects a mirror URL that dockerd would refuse
+    set:
+      defaults.dockerHubMirror: https://user:pass@mirror.example.com
+    asserts:
+      - failedTemplate:
+          errorPattern: dockerHubMirror
+
+  - it: gives each trust level its own directory, runner group and nodes
+    values: [../../../examples/cache.yaml]
+    asserts:
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: errand-cache
+            hostPath: { path: /var/lib/errand/cache/untrusted/my-org/app, type: DirectoryOrCreate }
+        documentSelector: &untrusted { path: metadata.name, value: errand-app }
+      - equal: { path: spec.runnerGroup, value: errand }
+        documentSelector: *untrusted
+      - equal:
+          path: spec.template.spec.nodeSelector
+          value: { errand.autobutler.org/trust: untrusted }
+        documentSelector: *untrusted
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: errand-cache
+            hostPath: { path: /var/lib/errand/cache/trusted/my-org/app, type: DirectoryOrCreate }
+        documentSelector: &trusted { path: metadata.name, value: errand-app-main }
+      - equal: { path: spec.runnerGroup, value: errand-main }
+        documentSelector: *trusted
+      - equal:
+          path: spec.template.spec.nodeSelector
+          value: { errand.autobutler.org/trust: trusted }
+        documentSelector: *trusted
+
+  - it: mounts the cache writable for any runner user and keeps the runner's own pod fields
+    set:
+      runners:
+        - label: x64
+          cache: { repository: My-Org/App, trust: untrusted }
+          container:
+            volumeMounts: [{ name: mine, mountPath: /mine }]
+          pod:
+            volumes: [{ name: mine, emptyDir: {} }]
+            initContainers: [{ name: mine, image: example.com/mine:1 }]
+    documentSelector: { path: kind, value: AutoscalingRunnerSet }
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content: { name: errand-cache, mountPath: /cache }
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content: { name: mine, mountPath: /mine }
+      - contains:
+          path: spec.template.spec.volumes
+          content: { name: mine, emptyDir: {} }
+      # GitHub ignores case in names, so one repository gets one directory.
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: errand-cache
+            hostPath: { path: /var/lib/errand/cache/untrusted/my-org/app, type: DirectoryOrCreate }
+      - contains:
+          path: spec.template.spec.initContainers
+          content: { name: mine, image: example.com/mine:1 }
+      - contains:
+          path: spec.template.spec.initContainers
+          content:
+            name: init-errand-cache
+            image: example.com/runner:1
+            command: [chmod, "0777", /cache]
+            securityContext: { runAsUser: 0, runAsNonRoot: false }
+            volumeMounts: [{ name: errand-cache, mountPath: /cache }]
+
+  - it: mounts the cache without Docker too
+    set:
+      runners: [{ label: x64, containerMode: "", cache: { repository: my-org/app, trust: untrusted } }]
+    documentSelector: { path: kind, value: AutoscalingRunnerSet }
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content: { name: errand-cache, mountPath: /cache }
+      - lengthEqual: { path: spec.template.spec.volumes, count: 1 }
+
+  - it: rejects a trusted cache in the default runner group
+    set:
+      github.runnerGroup: Default
+      runners: [{ label: main, cache: { repository: my-org/app, trust: trusted } }]
+    asserts:
+      - failedTemplate:
+          errorPattern: "runner main: a trusted cache needs its own runnerGroup"
+
+  - it: rejects a trusted cache whose runner group also serves other runners
+    set:
+      runners:
+        - { label: main, runnerGroup: Errand, cache: { repository: my-org/app, trust: trusted }, pod: { nodeSelector: { trust: high } } }
+        - { label: pr, pod: { nodeSelector: { trust: low } } }
+    asserts:
+      - failedTemplate:
+          errorPattern: "runner main: its cache is trusted, but runner pr shares its runner group"
+
+  # Docker makes a job root on its node, so separate directories are not enough.
+  - it: rejects a trusted cache on nodes that other runners can use
+    set:
+      runners:
+        - { label: pr, cache: { repository: my-org/app, trust: untrusted }, pod: { nodeSelector: { other: low } } }
+        - { label: main, runnerGroup: main, cache: { repository: my-org/app, trust: trusted }, pod: { nodeSelector: { trust: high } } }
+    asserts:
+      - failedTemplate:
+          errorPattern: "runner main: its cache is trusted, but runner pr can run on the same nodes"
+
+  - it: lets trusted runners share a group and nodes, and counts arch as a node difference
+    set:
+      runners:
+        - { label: main, arch: amd64, runnerGroup: main, cache: { repository: my-org/app, trust: trusted } }
+        - { label: api, arch: amd64, runnerGroup: main, cache: { repository: my-org/api, trust: trusted } }
+        - { label: pr, arch: arm64 }
+    asserts:
+      - hasDocuments:
+          count: 12
+
+  - it: rejects a repository that would leave its directory
+    set:
+      runners: [{ label: x64, cache: { repository: my-org/.., trust: untrusted } }]
+    asserts:
+      - failedTemplate:
+          errorPattern: repository
+
+  - it: rejects an unknown trust level
+    set:
+      runners: [{ label: x64, cache: { repository: my-org/app, trust: high } }]
+    asserts:
+      - failedTemplate:
+          errorPattern: trust
+
+  - it: rejects a cache with no trust level
+    set:
+      runners: [{ label: x64, cache: { repository: my-org/app } }]
+    asserts:
+      - failedTemplate:
+          errorPattern: trust
