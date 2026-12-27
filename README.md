@@ -51,6 +51,7 @@ defaults:                          # every runner starts from these
     limits: { cpu: 3500m, memory: 10Gi }   # on the pod; requests default to limits
   minRunners: 0
   # image and dindImage default to pinned versions of GitHub's runner and Docker
+  dockerHubMirror: ""              # optional, see Caches
   containerMode: dind              # or "" for jobs that need no Docker
   pod:                             # raw runner pod spec
     tolerations:
@@ -94,6 +95,74 @@ into `charts/errand/templates/_gha-rs-*.tpl`, and the controller's service accou
 and namespace come from this release, so nothing calls `lookup`.
 [`charts/errand/ci/values.yaml`](charts/errand/ci/values.yaml) sets every kind of
 field, and [`examples/k3s.yaml`](examples/k3s.yaml) is a small one to copy.
+
+## Caches
+
+**Keep `actions/setup-go`, `setup-node`, `setup-python` and similar actions in your workflows.** They
+work on errand as they do on GitHub-hosted runners. Runner pods start empty every time, so baking the
+tools into the runner image and dropping these actions also drops the caches they restore, and each
+job then downloads and compiles everything again.
+
+```yaml
+- uses: actions/setup-go@v7      # caches modules and build outputs by default
+  with:
+    go-version-file: go.mod
+```
+
+These caches live in GitHub's cache service, which already keeps what a pull request saves away from
+`main`. errand does not replace or intercept that service. The two options below are off by default.
+
+### Docker Hub mirror
+
+`defaults.dockerHubMirror`, or `dockerHubMirror` on one runner, is the URL of a pull-through mirror
+that the Docker daemon tries before Docker Hub. Any registry that can mirror Docker Hub works;
+[Larder](https://github.com/autobutler-org/larder) is one, and is not required.
+
+- It covers images that jobs pull from Docker Hub. The runner pod's own images are pulled by the node.
+- If the mirror has a private address, allow it in `networkPolicy.egress`.
+- The URL cannot hold a user name or password.
+
+### Node-local cache
+
+`cache` on a runner mounts a directory of its node at `/cache` in the runner container. The directory is
+`/var/lib/errand/cache/<trust>/<owner>/<repository>`, so repositories and trust levels never share one.
+[`examples/cache.yaml`](examples/cache.yaml) has a label for pull requests and one for `main`.
+
+Use it for tools that keep a safe concurrent cache, since jobs on one node share it. For Go:
+
+```yaml
+env:
+  GOMODCACHE: /cache/go-mod
+  GOCACHE: /cache/go-build
+steps:
+  - uses: actions/setup-go@v7
+    with:
+      go-version-file: go.mod
+      cache: false               # the files are already on the node
+```
+
+**`trust` describes who can use the label; it does not limit them.** Use `untrusted` for any label a pull
+request can reach, including one from a branch of the same repository. Use `trusted` only when all of
+these hold:
+
+1. The label has its own `runnerGroup`, whose **Workflow access** is **Selected workflows**, each pinned
+   to the branch: `my-org/app/.github/workflows/main.yaml@refs/heads/main`. An `if:` in the workflow is
+   not enough, because a pull request can edit it. GitHub documents this setting for
+   [Enterprise Cloud](https://docs.github.com/en/enterprise-cloud@latest/actions/how-tos/manage-runners/self-hosted-runners/manage-access)
+   only; without it, use `untrusted`.
+2. Those workflows never run code from a pull request. `pull_request_target`, `workflow_run` and
+   `issue_comment` run the version on `main`, so a workflow that uses one and checks out the pull request passes the pin.
+3. The label has its own nodes, because a job with Docker can take over its node and write to any
+   directory there. Label the nodes, and give both runners a `pod.nodeSelector` with the same key and
+   different values. Never move a node from untrusted to trusted without wiping it.
+
+The chart refuses to render a trusted cache in the Default group, or one that shares its group or nodes
+with a runner whose cache is not trusted. It cannot see GitHub's settings or other releases on the
+cluster, so check those yourself.
+
+Each label's cache is meant for one repository, but only the runner group's repository list keeps
+others from using the label. Nothing deletes old files: watch the node's disk, and clear the directory
+when no job is running.
 
 ## Security
 

@@ -29,6 +29,10 @@ defaults:
   image: ghcr.io/actions/actions-runner:2.339.1@sha256:c42d2486c3e48af611257202bf1616cceaa916d5b56d5a1c84a5a138d206e84f
   # The Docker daemon beside the runner when containerMode is dind.
   dindImage: docker:29.10.2-dind@sha256:2e5afaf0dca61bfd7da2939d4d446772b9fdcd2f9da0d18a4613d4a454dfb30c
+  # URL of a pull-through mirror of Docker Hub for that daemon, such as
+  # https://mirror.example.com. Empty pulls from Docker Hub directly. A mirror on
+  # a private address also needs a rule in networkPolicy.egress.
+  dockerHubMirror: ""
   # Set on the pod, not the runner container, so the runner and the dind
   # sidecar share it and the scheduler counts both. Requests default to limits.
   resources:
@@ -61,6 +65,13 @@ defaults:
 #     maxRunners: 1
 #     resources:
 #       limits: { cpu: 15000m, memory: 26Gi }
+#
+# Two more keys are off unless a runner sets them. runnerGroup replaces
+# github.runnerGroup. cache mounts a directory of the node at /cache, kept apart
+# by trust level and repository. Trust is a promise about who can use the label,
+# so read Caches in the README before writing trusted.
+#   - label: app
+#     cache: { repository: my-org/app, trust: untrusted }
 runners: []
 
 # Limits runner pods to cluster DNS and the public internet, which keeps jobs

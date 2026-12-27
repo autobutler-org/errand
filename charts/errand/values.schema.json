@@ -71,6 +71,11 @@
         "dindImage": {
           "type": "string",
           "minLength": 1
+        },
+        "dockerHubMirror": {
+          "description": "Docker Hub mirror URL; empty means none",
+          "type": "string",
+          "pattern": "^(https?://[A-Za-z0-9.:_~%/\\[\\]-]+)?$"
         }
       }
     },
@@ -131,6 +136,35 @@
           "dindImage": {
             "type": "string",
             "minLength": 1
+          },
+          "dockerHubMirror": {
+            "description": "Docker Hub mirror URL; empty means none",
+            "type": "string",
+            "pattern": "^(https?://[A-Za-z0-9.:_~%/\\[\\]-]+)?$"
+          },
+          "runnerGroup": {
+            "type": "string"
+          },
+          "cache": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "repository",
+              "trust"
+            ],
+            "properties": {
+              "repository": {
+                "description": "owner/name. A name of only dots is rejected.",
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]+/[A-Za-z0-9._-]*[A-Za-z0-9_-][A-Za-z0-9._-]*$"
+              },
+              "trust": {
+                "enum": [
+                  "trusted",
+                  "untrusted"
+                ]
+              }
+            }
           }
         }
       }
