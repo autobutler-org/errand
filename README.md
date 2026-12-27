@@ -166,7 +166,7 @@ differently when they translate OTLP.
 - **Queue time is not complete.** ARC starts its startup clock when a job is assigned to the scale
   set. Time spent in GitHub's queue before that, with the label full or the listener down, is missing.
 - **The objective** is 95% of jobs started within 60 s and 99% within 5 min on warm nodes, over 28 days.
-- **Watch for absence.** A dead cluster sends nothing, so alert when `up` disappears.
+- **Watch for absence.** A dead cluster sends nothing, so the [alerts](#alerts) fire when `up` disappears.
 - `cicd.worker.count`, by `cicd.worker.state`, follows the OpenTelemetry CI/CD conventions. ARC's
   other metrics keep their own names.
 
@@ -195,6 +195,57 @@ which anyone can read, so list only public repositories there. Until the `PROMET
 set on this repository, it says that the minutes were not compared. The workflow's own token allows
 1,000 API requests an hour, and the script waits when it runs out; a `REPORT_GH_TOKEN` secret raises that.
 
+## Canary
+
+A dead cluster cannot report itself, so two workflows watch it from GitHub:
+
+- [`canary`](.github/workflows/canary.yaml) runs hourly, with one job per label that prints a line and
+  runs a container.
+- [`canary-check`](.github/workflows/canary-check.yaml) runs half an hour later on `ubuntu-latest`. It
+  fails and names the label when a canary did not succeed within 10 minutes of being created, and
+  when no canary ran for 2 hours. A stopped listener normally shows up within two hours; GitHub can
+  start scheduled runs late.
+
+**Run them from a private repository.** This one is public, and a runner group that is
+[closed to forks](#security) does not serve public repositories. Copy both files into a private
+repository that the group allows, then set a variable there:
+
+```bash
+gh variable set CANARY_LABELS --repo my-org/errand-canary --body '["errand-x64", "errand-x64-large"]'
+```
+
+Both workflows skip their jobs until it is set, and the first check after that can fail because no
+canary has run yet. The labels need Docker (`containerMode: dind`). GitHub emails a failed scheduled
+run to whoever last changed its cron line, so make sure that person reads it.
+
+[`scripts/canary.py`](scripts/canary.py) works out availability from the same results. The objective
+is 99% of canaries finished within 10 minutes, over 28 days:
+
+```bash
+export GH_TOKEN="$(gh auth token)"
+scripts/canary.py availability my-org/errand-canary
+```
+
+It counts first attempts of scheduled runs only. It also prints how many of the hourly canaries ran,
+because GitHub sometimes drops one and that hour is then in neither count.
+
+## Alerts
+
+[`alerts/errand.yaml`](alerts/errand.yaml) holds Prometheus alerting rules. Load it into whatever
+evaluates rules on your metrics, outside the errand cluster, and set `repository` in the last rule to
+the name of the repository that runs the canary. `make alerts` fires each rule on made-up data.
+
+| Alert | Fires when | What to do |
+|---|---|---|
+| `ErrandJobsWaiting` | more than 10% of the jobs that started in the last hour waited over 5 minutes | Run `kubectl -n errand get pods`. If runner pods are `Pending`, describe one: it needs a node, or its limits do not fit. If none are, the label is full: raise `maxRunners` if the nodes have room. |
+| `ErrandListenerDown` | a listener seen in the last day has been down or gone for 10 minutes | Run `kubectl -n errand get pods`. If the listener is missing or restarting, read `kubectl -n errand logs deploy/errand-controller`: a bad GitHub App key or runner group shows up there. If `kubectl` cannot connect, the cluster is down: restore it, and move urgent jobs to GitHub-hosted runners. |
+| `ErrandCanaryMissedTwice` | a label had no successful canary for 2.5 hours, which is two in a row | Open the last canary run. If its job is queued, follow `ErrandListenerDown`. If it failed, read its log. If there is no run, enable the workflow. |
+
+- `canary-check` reports two misses in a row under the same name, `ErrandCanaryMissedTwice`, without
+  using any metrics. It is the one that still works when the metrics backend is down too.
+- `ErrandJobsWaiting` uses ARC's clock, which misses [time in GitHub's queue](#telemetry).
+- After you remove a label, the last two alerts fire for up to a day or so. Silence them.
+
 ## Usage
 
 Run `make help` for the targets. `make tools` downloads the pinned helm, kubeconform and
@@ -202,7 +253,7 @@ helm-unittest into `bin/`; `make check` lints the chart and validates the render
 (ARC's CRDs included) with the CI values and every file in `examples/`, runs the unit tests in
 `charts/errand/tests/` and `test/test_*.py`, and runs `make drift`,
 which diffs one runner against upstream `gha-runner-scale-set` at the chart's appVersion.
-CI runs the same thing, and `make e2e`, which needs Docker and kind.
+CI runs the same thing, and `make e2e`, which needs Docker and kind and includes `make alerts`.
 `make doctor` reports missing tools and GitHub settings that are [open to forks](#security), and how to
 fix them.
 

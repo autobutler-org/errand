@@ -1,0 +1,54 @@
+# promtool unit tests: each alert fires for a bad label and stays quiet for a good one.
+rule_files: [../alerts/errand.yaml]
+evaluation_interval: 1m
+tests:
+  - name: more than 10% of jobs waited over 5 minutes
+    interval: 1m
+    input_series:
+      - { series: 'gha_job_startup_duration_seconds_bucket{scale_set="errand-bad",le="300.0"}', values: 0+8x120 }
+      - { series: 'gha_job_startup_duration_seconds_count{scale_set="errand-bad"}', values: 0+10x120 }
+      - { series: 'gha_job_startup_duration_seconds_bucket{scale_set="errand-good",le="300"}', values: 0+19x120 }
+      - { series: 'gha_job_startup_duration_seconds_count{scale_set="errand-good"}', values: 0+20x120 }
+    promql_expr_test:
+      - expr: count by (scale_set) (ALERTS{alertname="ErrandJobsWaiting",alertstate="firing"})
+        eval_time: 90m
+        exp_samples: [{ labels: '{scale_set="errand-bad"}', value: 1 }]
+
+  # One listener answers no scrape after 30 minutes; the other's pod is gone.
+  - name: listener down for 10 minutes
+    interval: 1m
+    input_series:
+      - { series: 'up{component="runner-scale-set-listener",scale_set="errand-failing"}', values: 1x30 0x60 }
+      - { series: 'up{component="runner-scale-set-listener",scale_set="errand-gone"}', values: 1x30 stale }
+      - { series: 'up{component="runner-scale-set-listener",scale_set="errand-good"}', values: 1x90 }
+    promql_expr_test:
+      - expr: count by (scale_set) (ALERTS{alertname="ErrandListenerDown",alertstate="firing"})
+        eval_time: 39m
+        exp_samples: []
+      - expr: count by (scale_set) (ALERTS{alertname="ErrandListenerDown",alertstate="firing"})
+        eval_time: 45m
+        exp_samples:
+          - { labels: '{scale_set="errand-failing"}', value: 1 }
+          - { labels: '{scale_set="errand-gone"}', value: 1 }
+
+  # Canaries finish at 1h, 2h and so on. errand-bad has none after 4h, so the
+  # one at 5h is one miss and the one at 6h is the second.
+  - name: two missed canaries in a row
+    interval: 1m
+    input_series:
+      - { series: 'up{component="runner-scale-set-listener",scale_set="errand-bad"}', values: 1x480 }
+      - { series: 'up{component="runner-scale-set-listener",scale_set="errand-good"}', values: 1x480 }
+      - { series: 'gha_completed_jobs_total{scale_set="errand-bad",repository="errand",job_result="succeeded"}', values: _x59 1x59 2x59 3x59 4x240 }
+      - { series: 'gha_completed_jobs_total{scale_set="errand-bad",repository="errand",job_result="failed"}', values: 0+1x480 }
+      - { series: 'gha_completed_jobs_total{scale_set="errand-bad",repository="quark",job_result="succeeded"}', values: 0+1x480 }
+      - { series: 'gha_completed_jobs_total{scale_set="errand-good",repository="errand",job_result="succeeded"}', values: _x59 1x59 2x59 3x59 4x59 5x59 6x59 7x59 }
+    promql_expr_test:
+      - expr: count by (scale_set) (ALERTS{alertname="ErrandCanaryMissedTwice"})
+        eval_time: 200m
+        exp_samples: []
+      - expr: count by (scale_set) (ALERTS{alertname="ErrandCanaryMissedTwice"})
+        eval_time: 330m
+        exp_samples: []
+      - expr: count by (scale_set) (ALERTS{alertname="ErrandCanaryMissedTwice"})
+        eval_time: 400m
+        exp_samples: [{ labels: '{scale_set="errand-bad"}', value: 1 }]
