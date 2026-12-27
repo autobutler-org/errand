@@ -1,0 +1,46 @@
+suite: examples/k3s.yaml
+templates:
+  - templates/runners.yaml
+  - templates/telemetry.yaml
+values:
+  - ../../../examples/k3s.yaml
+tests:
+  # The file says it is for 8 CPUs and 32 GB. Two runners of 3 CPUs and 10Gi take
+  # 6 CPUs and 20Gi. Change the sizing in docs/k3s.md along with these numbers.
+  - it: keeps one runner warm and fits every runner on the machine
+    template: templates/runners.yaml
+    asserts:
+      - hasDocuments:
+          count: 4 # one scale set, so its maximum is the combined maximum
+      - equal:
+          path: metadata.name
+          value: errand-x64
+        documentSelector: &ars { path: kind, value: AutoscalingRunnerSet }
+      - equal:
+          path: spec.minRunners
+          value: 1
+        documentSelector: *ars
+      - equal:
+          path: spec.maxRunners
+          value: 2
+        documentSelector: *ars
+      - equal:
+          path: spec.template.spec.resources
+          value:
+            limits: { cpu: 3000m, memory: 10Gi }
+            requests: { cpu: 3000m, memory: 10Gi }
+        documentSelector: *ars
+
+  - it: uses the Secret the guide creates
+    template: templates/runners.yaml
+    asserts:
+      - equal:
+          path: spec.githubConfigSecret
+          value: github-app
+        documentSelector: *ars
+
+  - it: needs no telemetry endpoint
+    template: templates/telemetry.yaml
+    asserts:
+      - hasDocuments:
+          count: 0
