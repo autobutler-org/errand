@@ -278,6 +278,51 @@ merge queue on the same day, without the Android emulator test. They use two com
 - **Failure:** in B, a test that looks for `ada` in a random hex file name, which has nothing to do with Errand
   ([quark#5713](https://github.com/autobutler-org/quark/issues/5713)).
 
+## Round 6: the backend suite in three jobs
+
+2026-12-27, 14:51 to 15:35. The longest job, `test-backend-suite`, becomes three, with the script that already splits
+Quark's race tests. Its tests take turns by name inside `internal/photos` and move by package elsewhere. Runs
+[A](https://github.com/autobutler-org/quark/actions/runs/52125605656) and
+[B](https://github.com/autobutler-org/quark/actions/runs/52128107118). Every job passed in both.
+
+| Whole job | Round 5 A | A | B | GitHub |
+|---|---|---|---|---|
+| api-chaos | 102 s | 139 s | 146 s | 68 s |
+| power-cut | 255 s | 272 s | 288 s | 183 s |
+| test-backend-race 1/5 | 501 s | 521 s | 658 s | 508 s |
+| test-backend-race 2/5 | 807 s | 670 s | 1,039 s | 449 s |
+| test-backend-race 3/5 | 482 s | 313 s | 436 s | 392 s |
+| test-backend-race 4/5 | 363 s | 360 s | 364 s | 328 s |
+| test-backend-race 5/5 | 347 s | 277 s | 286 s | 316 s |
+| test-backend-suite | 1,143 s |  |  | 900 s |
+| test-backend-suite 1/3 |  | 688 s | 602 s |  |
+| test-backend-suite 2/3 |  | 537 s | 606 s |  |
+| test-backend-suite 3/3 |  | 495 s | 574 s |  |
+| test-multiinstance | 253 s | 311 s | 331 s | 227 s |
+| test-frontend, app 1/3 | 677 s | 647 s | 783 s | 614 s |
+| test-frontend, app 2/3 | 657 s | 701 s | 924 s | 737 s |
+| test-frontend, app 3/3 | 804 s | 867 s | 1,079 s | 715 s |
+| test-frontend, other packages | 354 s | 357 s | 416 s | 274 s |
+| test-frontend, quark_widgets 1/2 | 408 s | 433 s | 511 s | 382 s |
+| test-frontend, quark_widgets 2/2 | 350 s | 443 s | 519 s | 376 s |
+
+| Whole run | Round 5 | A | B | GitHub |
+|---|---|---|---|---|
+| Machine time | 125 and 138 min | 134 min | 160 min | 106 min |
+| Start to finish | 22.5 and 24.7 min | 19.6 min | 24.2 min | 16.1 min |
+
+- **The backend suite no longer decides the length of a run.** It ended 10 to 15 minutes in, where it used to take 19 to
+  20 minutes by itself. Race 2/5 and app 3/3 are last now.
+- **B was slower almost everywhere.** Race 2/5 took 670 s in A and 1,039 s in B on the same machine. DigitalOcean's
+  figures show only 2% of its CPU time going to other customers in B, so that does not explain it. Shared CPUs vary by
+  more than most changes measured here, and one pair of runs is not enough to judge a small one.
+- **The machines were mostly idle.** The CPUs were idle 38 to 82% of the time during a job, on the machines that could
+  still be asked. Race 2/5 used about a third of 8 CPUs. The long packages run one test at a time, so more CPUs do not
+  help them, and a second job could use what is left. Round 7 tries that.
+- **Memory:** frontend jobs brought a machine to 8.9 GiB and backend jobs to 6.3, with about 1 GiB for the system.
+- **Waiting:** jobs on a new machine waited 3 to 6 minutes. Two more jobs than round 5 means more machines to start, and
+  the pool stops at 15.
+
 ## Several Flutter compilers in one job
 
 2026-12-27, 08:07 to 08:41, while round 0 was finishing. Quark branch `5548_errand-parts-2`, which adds
