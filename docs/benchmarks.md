@@ -127,7 +127,7 @@ Seconds for the whole run, added up over its jobs:
 | Step | Round 0 | Round 1 B | Round 2 A | Round 2 B |
 |---|---|---|---|---|
 | Setup Flutter, 6 jobs | 394 | 694 | 95 | 95 |
-| Setup Go, 15 jobs | 890 | 1,086 | 94, no cache | 290, cache in 9 jobs |
+| Setup Go, 16 jobs | 890 | 1,086 | 94, no cache | 290, cache in 9 jobs |
 | Setup Node with `npm ci`, 6 jobs | 378 | 376 | 308 | 317 |
 | Fetch RAW samples, 7 jobs | 246 | 248 | 247 | 75 |
 
@@ -153,8 +153,8 @@ Seconds for the whole run, added up over its jobs:
 - **Machine time:** 218 minutes for A and 205 for B, against 227 for round 1 with caches and 275 without.
 - **Start to finish:** 29 minutes for A, whose longest job failed early, and 35 for B.
 - **GitHub's cache lost the Go cache in 23 minutes.** A saved it at 11:08 and B's first jobs did not find it at 11:31.
-  Quark is at GitHub's 10 GB limit, so new entries push each other out. Six of B's Go jobs started without it, and their
-  build steps took about 90 s where the others took 22 s. A cache in the cluster would not have this limit.
+  Quark is at GitHub's 10 GB limit, so new entries push each other out. Seven of B's 16 Go jobs started without it. In the
+  frontend jobs, generating code then took about 95 s instead of 23 s. A cache in the cluster would not have this limit.
 - **Saving is mostly wasted.** All the Go jobs use one key. In A each packed its cache at the end, up to 131 s, and one
   could store it. Whichever job is first also decides what the others get.
 - **What is left in setup** is `npm ci`, about 47 s in each frontend job, and PostgreSQL's client from apt, about 23 s in
