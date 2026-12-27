@@ -239,6 +239,45 @@ Times are for the test step alone. It ends early in a job that failed.
 - **The HEIC test passed** both times. Its time limit is unchanged, so this is the faster CPU.
 - **One slow checkout:** 194 s in B's backend suite, usually about 5 s. Not explained.
 
+## Round 5: the current tests
+
+2026-12-27, 14:01 to 14:49. Quark's tests had been rewritten and thinned out since round 0, so this repeats round 4 with
+Quark's `main` at `d27dae626`. It is the starting point for the rounds after it. Runs
+[A](https://github.com/autobutler-org/quark/actions/runs/52119586267) and
+[B](https://github.com/autobutler-org/quark/actions/runs/52122364135). GitHub's numbers are medians of six runs from the
+merge queue on the same day, without the Android emulator test. They use two compilers too.
+
+| Whole job | A | B | GitHub |
+|---|---|---|---|
+| api-chaos | 102 s | 123 s | 68 s |
+| power-cut | 255 s | 307 s | 183 s |
+| test-backend-race 1/5 | 501 s | 470 s | 508 s |
+| test-backend-race 2/5 | 807 s | 832 s | 449 s |
+| test-backend-race 3/5 | 482 s | 613 s | 392 s |
+| test-backend-race 4/5 | 363 s | 428 s | 328 s |
+| test-backend-race 5/5 | 347 s | 476 s | 316 s |
+| test-backend-suite | 1,143 s | 1,222 s | 900 s |
+| test-multiinstance | 253 s | 300 s | 227 s |
+| test-frontend, app 1/3 | 677 s | 595 s, failed | 614 s |
+| test-frontend, app 2/3 | 657 s | 762 s | 737 s |
+| test-frontend, app 3/3 | 804 s | 798 s | 715 s |
+| test-frontend, other packages | 354 s | 402 s | 274 s |
+| test-frontend, quark_widgets 1/2 | 408 s | 464 s | 382 s |
+| test-frontend, quark_widgets 2/2 | 350 s | 459 s | 376 s |
+
+| Whole run | A | B | GitHub |
+|---|---|---|---|
+| Machine time | 125 min | 138 min | 106 min |
+| Start to finish | 22.5 min | 24.7 min | 16.1 min (13.2 to 20.7) |
+
+- **Errand is 18 to 30% behind GitHub in machine time**, and 6 to 9 minutes behind from start to finish.
+- **Cost of the minutes jobs ran:** $0.35 to $0.38, against $1.27 on GitHub's 4-CPU runners for a private repository.
+- **Two jobs decide the length of a run:** the backend suite, 19 to 20 minutes, and race 2/5, 13 to 14. `internal/photos`
+  takes about 11 minutes of each. The other race groups finish in 6 to 10 minutes.
+- **B was slower than A** although it started second: GitHub had dropped the cached `sqlc`, so jobs built it again.
+- **Failure:** in B, a test that looks for `ada` in a random hex file name, which has nothing to do with Errand
+  ([quark#5713](https://github.com/autobutler-org/quark/issues/5713)).
+
 ## Several Flutter compilers in one job
 
 2026-12-27, 08:07 to 08:41, while round 0 was finishing. Quark branch `5548_errand-parts-2`, which adds
