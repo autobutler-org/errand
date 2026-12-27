@@ -1,0 +1,25 @@
+# errand on one k3s machine with 8 CPUs and 32 GB of memory.
+# docs/k3s.md explains every choice here and how to size another machine.
+github:
+  configUrl: https://github.com/my-org   # your organization
+  secret: github-app                     # the Secret the guide creates
+  runnerGroup: ""                        # the Default group; name another if you made one
+
+defaults:
+  resources:
+    limits: { cpu: 3000m, memory: 10Gi } # one runner and its Docker daemon together
+
+# Over all labels, maxRunners x limits has to fit on the machine. Jobs beyond
+# that wait in GitHub's queue. Here: 2 x 3 CPUs = 6 of 8, and 2 x 10Gi = 20Gi.
+runners:
+  - label: x64                           # jobs use runs-on: errand-x64
+    arch: amd64                          # arm64 on an ARM machine
+    minRunners: 1                        # stays warm, and holds its CPU and memory while idle
+    maxRunners: 2
+
+# Works without an OTLP endpoint. To send metrics, set enabled to true and
+# otlp.endpoint to your collector's base URL.
+telemetry:
+  enabled: false
+  clusterName: k3s
+  kubeletInsecureSkipVerify: false       # k3s signs its kubelet certificate with the cluster CA

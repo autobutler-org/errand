@@ -25,6 +25,8 @@ export HELM_PLUGINS := $(CURDIR)/bin/plugins
 HELM_UNITTEST := $(HELM_PLUGINS)/unittest
 # One realistic runner; lint, validate and drift render with it.
 CI_VALUES := $(CHART)/ci/values.yaml
+# What users copy; lint and validate cover it as well.
+EXAMPLE_VALUES := $(wildcard examples/*.yaml)
 ARC_VERSION := $(shell awk '/^appVersion:/ {gsub(/"/, "", $$2); print $$2}' $(CHART)/Chart.yaml)
 UPSTREAM := bin/gha-runner-scale-set-$(ARC_VERSION)/gha-runner-scale-set
 
@@ -94,8 +96,8 @@ doctor: ## check prerequisites and GitHub's fork settings, and print each fix
 deps: $(HELM) ## fetch the chart's dependencies from Chart.lock
 	@$(HELM) dependency build $(CHART) >&2
 
-lint: deps ## helm lint --strict the chart
-	$(HELM) lint --strict $(CHART) -f $(CI_VALUES)
+lint: deps ## helm lint --strict the chart with the CI and example values
+	for values in $(CI_VALUES) $(EXAMPLE_VALUES); do $(HELM) lint --strict $(CHART) -f $$values; done
 
 template: deps ## render the chart with the CI values to stdout
 	@$(HELM) template errand $(CHART) -f $(CI_VALUES)
@@ -103,9 +105,11 @@ template: deps ## render the chart with the CI values to stdout
 # ARC's CRDs come from the pinned catalog commit, so they are validated, not
 # skipped. A kind with no schema anywhere fails rather than slipping through.
 validate: deps $(KUBECONFORM) ## validate rendered manifests with kubeconform
-	$(HELM) template errand $(CHART) -f $(CI_VALUES) | $(KUBECONFORM) -strict -summary \
-	  -schema-location default \
-	  -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/$(CRDS_CATALOG_REF)/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json'
+	for values in $(CI_VALUES) $(EXAMPLE_VALUES); do \
+	  $(HELM) template errand $(CHART) -f $$values | $(KUBECONFORM) -strict -summary \
+	    -schema-location default \
+	    -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/$(CRDS_CATALOG_REF)/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json'; \
+	done
 
 test: deps $(HELM_UNITTEST) ## run the helm-unittest suites in charts/errand/tests
 	$(HELM) unittest $(CHART)

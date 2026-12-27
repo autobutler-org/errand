@@ -28,6 +28,9 @@ helm upgrade --install errand oci://ghcr.io/autobutler-org/charts/errand \
 
 Then run a job with `runs-on: errand-x64`.
 
+To start from a bare Linux machine, with no cloud account, follow [the k3s guide](docs/k3s.md). It
+also covers sizing and when to use Talos instead.
+
 Runners start a privileged Docker container, so **a job can take over its node**. Never let a pull
 request from a fork reach them: see [Security](#security) before the first job.
 
@@ -89,7 +92,8 @@ Each runner is `defaults` deep-merged with its entry: maps merge key by key, lis
 scalars replace. The scale-set templates are copied from upstream `gha-runner-scale-set`
 into `charts/errand/templates/_gha-rs-*.tpl`, and the controller's service account name
 and namespace come from this release, so nothing calls `lookup`.
-[`charts/errand/ci/values.yaml`](charts/errand/ci/values.yaml) is a complete example.
+[`charts/errand/ci/values.yaml`](charts/errand/ci/values.yaml) sets every kind of
+field, and [`examples/k3s.yaml`](examples/k3s.yaml) is a small one to copy.
 
 ## Security
 
@@ -194,8 +198,9 @@ set on this repository, it says that the minutes were not compared. The workflow
 ## Usage
 
 Run `make help` for the targets. `make tools` downloads the pinned helm, kubeconform and
-helm-unittest into `bin/`; `make check` lints the chart, validates the rendered manifests
-(ARC's CRDs included), runs the unit tests in `charts/errand/tests/` and `test/test_*.py`, and runs `make drift`,
+helm-unittest into `bin/`; `make check` lints the chart and validates the rendered manifests
+(ARC's CRDs included) with the CI values and every file in `examples/`, runs the unit tests in
+`charts/errand/tests/` and `test/test_*.py`, and runs `make drift`,
 which diffs one runner against upstream `gha-runner-scale-set` at the chart's appVersion.
 CI runs the same thing, and `make e2e`, which needs Docker and kind.
 `make doctor` reports missing tools and GitHub settings that are [open to forks](#security), and how to
