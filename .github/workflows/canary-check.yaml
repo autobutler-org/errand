@@ -1,0 +1,27 @@
+---
+name: canary-check
+
+# Runs on a hosted runner, so it still reports when every errand runner is gone.
+# Half an hour after each canary, which leaves room for GitHub to start it late.
+on:
+  schedule:
+    - cron: "53 * * * *"
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  check:
+    if: vars.CANARY_LABELS
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: autobutler-org/errand # so a copy of this file works in another repository
+      - run: python3 scripts/canary.py check "$GITHUB_REPOSITORY" --labels "$LABELS"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LABELS: ${{ vars.CANARY_LABELS }}

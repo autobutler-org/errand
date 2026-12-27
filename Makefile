@@ -30,7 +30,7 @@ EXAMPLE_VALUES := $(wildcard examples/*.yaml)
 ARC_VERSION := $(shell awk '/^appVersion:/ {gsub(/"/, "", $$2); print $$2}' $(CHART)/Chart.yaml)
 UPSTREAM := bin/gha-runner-scale-set-$(ARC_VERSION)/gha-runner-scale-set
 
-.PHONY: help tools doctor deps lint template validate test unit report drift check e2e stale package push clean
+.PHONY: help tools doctor deps lint template validate test unit alerts report drift check e2e stale package push clean
 
 help: ## show this help
 	@grep -E '^[a-z0-9]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-10s %s\n", $$1, $$2}'
@@ -114,9 +114,17 @@ validate: deps $(KUBECONFORM) ## validate rendered manifests with kubeconform
 test: deps $(HELM_UNITTEST) ## run the helm-unittest suites in charts/errand/tests
 	$(HELM) unittest $(CHART)
 
-unit: ## test the job report and fork settings scripts
+unit: ## test the job report, fork settings and canary scripts
 	python3 test/test_report.py
 	python3 test/test_forks.py
+	python3 test/test_canary.py
+
+# promtool comes from the Prometheus image that make e2e runs. Needs Docker, so
+# it is part of e2e and not of check.
+alerts: ## check the alert rules and fire each one with promtool
+	@command -v docker >/dev/null || { echo "missing docker: install it, then run 'make alerts' again"; exit 1; }
+	docker run --rm -v "$(CURDIR):/errand:ro" --entrypoint promtool \
+	  $$(awk '/image: prom\/prometheus/ {print $$2}' test/fixtures.yaml) test rules /errand/test/alerts.yaml
 
 report: ## print yesterday's job report for REPOS (needs GH_TOKEN)
 	@python3 scripts/report.py $(REPOS)
@@ -136,7 +144,7 @@ drift: deps $(UPSTREAM)/Chart.yaml ## diff one runner against upstream gha-runne
 
 check: lint validate test unit drift ## lint, validate, test and diff against upstream (what CI runs)
 
-e2e: deps ## install on a throwaway kind cluster and run every query in test/queries.txt
+e2e: alerts deps ## install on a throwaway kind cluster and run every query and alert test
 	HELM="$(CURDIR)/$(HELM)" test/telemetry.bash
 
 stale: ## fail when the newest chart release ships a runner more than 30 days behind

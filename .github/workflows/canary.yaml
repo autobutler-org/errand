@@ -1,0 +1,35 @@
+---
+name: canary
+
+# One small job per runner label, every hour. canary-check.yaml looks at the
+# result from a hosted runner. Scheduled runs are skipped until the
+# CANARY_LABELS variable holds a JSON list, such as ["errand-x64"].
+on:
+  schedule:
+    - cron: "23 * * * *"
+  workflow_dispatch:
+    inputs:
+      labels:
+        description: JSON list of runner labels (default is the CANARY_LABELS variable)
+
+permissions: {}
+
+# A canary that is still waiting when the next one starts was missed. Canceling
+# it keeps jobs from piling up while the runners are down.
+concurrency:
+  group: canary-${{ github.event_name }}
+  cancel-in-progress: true
+
+jobs:
+  canary:
+    if: inputs.labels || vars.CANARY_LABELS
+    strategy:
+      fail-fast: false
+      matrix:
+        label: ${{ fromJSON(inputs.labels || vars.CANARY_LABELS || '["none"]') }}
+    runs-on: ${{ matrix.label }}
+    timeout-minutes: 10
+    steps:
+      - run: echo "canary on $RUNNER_NAME"
+      # From ECR's mirror, because Docker Hub limits anonymous pulls.
+      - run: docker run --rm public.ecr.aws/docker/library/hello-world@sha256:8c1bdbe92e92a6c632bd8ece95b3547a40c7607df1e44fd91f649a030a4abdd1
