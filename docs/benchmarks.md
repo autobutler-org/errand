@@ -369,6 +369,48 @@ frontend job. Backend runners ask for 3.5 CPUs and 5 GiB and may use 8 and 7. Fr
   timed out five times. A cache in the cluster would have prevented it.
 - **Memory:** a machine with two backend jobs reached 8.7 of 15.6 GiB.
 
+## Round 8: `sqlc` and `swag` from the image
+
+2026-12-27, 16:28 to 17:04. The backend jobs use the `sqlc` and `swag` in their image when the versions match, and no
+longer depend on GitHub's cache for them. Runs [A](https://github.com/autobutler-org/quark/actions/runs/52137730316) and
+[B](https://github.com/autobutler-org/quark/actions/runs/52139961494).
+
+| Whole run | Round 7 A | Round 7 B | A | B | GitHub |
+|---|---|---|---|---|---|
+| Machines used | 10 | 10 | 9 | 9 | |
+| Machine time, a machine with two jobs counted once | 114 min | 105 min | 96 min | 88 min | 106 min |
+| Start to finish | 20.6 min | 20.2 min | 17.2 min | 16.6 min | 16.1 min |
+| Cost of that machine time | $0.32 | $0.29 | $0.27 | $0.24 | $1.27, private |
+
+| Whole job | Round 7 A | Round 7 B | A | B | GitHub |
+|---|---|---|---|---|---|
+| api-chaos | 232 s | 197 s | 115 s | 67 s | 68 s |
+| power-cut | 284 s | 303 s | 294 s | 258 s | 183 s |
+| test-backend-race 1/5 | 710 s | 786 s | 706 s | 765 s | 508 s |
+| test-backend-race 2/5 | 971 s | 903 s | 791 s | 816 s | 449 s |
+| test-backend-race 3/5 | 545 s | 836 s | 540 s | 428 s | 392 s |
+| test-backend-race 4/5 | 531 s | 817 s | 613 s | 584 s | 328 s |
+| test-backend-race 5/5 | 386 s | 351 s, failed | 477 s | 502 s | 316 s |
+| test-backend-suite 1/3 | 764 s | 1,094 s | 792 s | 570 s |  |
+| test-backend-suite 2/3 | 698 s | 559 s | 438 s | 719 s |  |
+| test-backend-suite 3/3 | 914 s | 518 s | 686 s | 599 s, failed |  |
+| test-multiinstance | 419 s | 416 s | 303 s | 237 s | 227 s |
+| test-frontend, app 1/3 | 939 s | 521 s | 822 s | 718 s | 614 s |
+| test-frontend, app 2/3 | 837 s | 653 s | 781 s | 747 s | 737 s |
+| test-frontend, app 3/3 | 917 s | 1,013 s | 830 s | 858 s, failed | 715 s |
+| test-frontend, other packages | 410 s | 234 s | 324 s | 315 s | 274 s |
+| test-frontend, quark_widgets 1/2 | 410 s | 539 s | 541 s | 466 s | 382 s |
+| test-frontend, quark_widgets 2/2 | 535 s | 396 s | 386 s | 335 s | 376 s |
+
+- **About as fast as GitHub** from start to finish, with less machine time.
+- **Setting up `sqlc` takes 6 to 9 s for all ten jobs**, against 37 s with GitHub's cache and 1,048 s without it.
+- **B started on warm machines.** 15 of its 21 jobs began within 15 seconds. In A, which had to start some, half waited
+  over two minutes.
+- **Failures, both in B, neither from Errand:** a test that looks for two letters in encrypted bytes and sometimes finds
+  them ([quark#5713](https://github.com/autobutler-org/quark/issues/5713)), and a memory limit that a busy machine can
+  pass ([quark#5721](https://github.com/autobutler-org/quark/issues/5721)).
+- **Part of this may be luck.** Two runs of the same code have differed by 20% in machine time.
+
 ## Several Flutter compilers in one job
 
 2026-12-27, 08:07 to 08:41, while round 0 was finishing. Quark branch `5548_errand-parts-2`, which adds
