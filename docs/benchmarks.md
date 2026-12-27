@@ -194,8 +194,8 @@ Times are for the test step alone. It ends early in a job that failed.
 - **Machine time:** 180 minutes for A and 175 for B, against 205. The real figure is a few minutes higher, because the
   failed backend suite skipped its integration tests, about 130 s.
 - **Start to finish:** 25 and 23 minutes, against 35. The backend suite is the longest job, so that is also too low.
-- **Two compilers:** 10 to 38% less test time in every frontend group.
-- **PostgreSQL in memory:** about 13% less in `test-postgres` and 6 to 24% less in most race groups. It costs one line and
+- **Two compilers:** 7 to 38% less test time in every frontend group.
+- **PostgreSQL in memory:** about 13% less in `test-postgres` and 6 to 24% less in the race groups that passed. It costs one line and
   should help on any runner. Jobs that hardly use PostgreSQL did not change.
 - **Failures:** PostgreSQL's lock space in the backend suite both times, and the HEIC limit in race 4/5. In A,
   `image_viewer_geometry_test.dart` (the Straighten tab and `lensProfile`) failed, the same test as with three compilers
