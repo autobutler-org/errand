@@ -434,3 +434,26 @@ longer depend on GitHub's cache for them. Runs [A](https://github.com/autobutler
 - The failed tests are `photos_page_viewer_total_test.dart` (with 2 and with 3) and `image_viewer_geometry_test.dart`
   (with 3). They passed with one compiler, so they may depend on timing. That is not confirmed.
 - Two compilers gave most of the gain. Repeat it before relying on the differences between 2, 3 and 4.
+
+## Packages through Larder
+
+2026-12-27, 23:28 to 23:40. [One job](https://github.com/autobutler-org/quark/actions/runs/52188152942) downloads what
+Quark's jobs download, in turn from the public registries and through a
+[Larder](https://github.com/autobutler-org/larder) 0.1.0 server on the same cluster. Each download starts with an empty
+cache. Medians of four downloads from the public registries and three from Larder, after one that filled it.
+
+| | Public registry | Larder | Larder, first time |
+|---|---|---|---|
+| `npm ci` | 34.4 s | 33.6 s | 40.0 s |
+| `go mod download` | 6.2 s | 8.6 s | 27.9 s |
+| `flutter pub get` | 21.5 s | 18.7 s | 24.5 s |
+| `docker pull postgres:19` | 5.4 s | 5.4 s | 7.8 s |
+
+- **Larder makes none of Quark's jobs noticeably faster.** The public registries answer this cluster quickly. Larder can
+  still refuse versions that are too new, which this job did not try.
+- **`npm ci` hardly downloads anything.** It takes 31 s with every package already on disk, and 2.5 s without install
+  scripts. The rest is one package, `ttf2woff2`, compiling itself.
+- **Go modules are slower through Larder**, which [larder#45](https://github.com/autobutler-org/larder/issues/45) is
+  about.
+- **Jobs wait for GitHub's cache instead.** In B of round 8, 17 jobs spent 661 s in `setup-go`, mostly on one cache of
+  598 MB ([#50](https://github.com/autobutler-org/errand/issues/50)).
