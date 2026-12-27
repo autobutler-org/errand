@@ -1,0 +1,99 @@
+# Load test results
+
+Each round runs [Quark](https://github.com/autobutler-org/quark)'s test suite on Errand and changes one thing. The
+numbers for GitHub are medians of seven earlier runs of the same jobs on `ubuntu-latest` for public repositories, which
+has 4 CPUs and 16 GB. Times are UTC. The discussion, and a list of every job that was stopped early, are in
+[#27](https://github.com/autobutler-org/errand/issues/27).
+
+## Setup for every round
+
+| | |
+|---|---|
+| Cluster | DigitalOcean Kubernetes 1.36.6, `nyc3` |
+| Machines | `s-8vcpu-16gb` (8 shared CPUs, 16 GB), $0.143 an hour, 0 to 18 of them, one job on each |
+| Runner limits | 8 CPUs, 12 GiB |
+| Errand | chart 0.2.0, ARC 0.15.1 |
+| Image | `quark/ci-full:latest`, 3,393 MB, one gzip layer, unless the round says otherwise |
+
+## Round 0: Errand before any tuning
+
+2026-12-27, 07:24 to 08:42. Commit `72c0152c2` of Quark. Ten runs started together. Six were canceled at 08:06, before
+any of their tests started, to free machines. The other four finished:
+[1](https://github.com/autobutler-org/quark/actions/runs/52074775275),
+[2](https://github.com/autobutler-org/quark/actions/runs/52074775309),
+[3](https://github.com/autobutler-org/quark/actions/runs/52074775343),
+[4](https://github.com/autobutler-org/quark/actions/runs/52074775425).
+
+The branch raised the jobs' time limits, fixed a step that assumed Microsoft's package feed, and left out the Android
+emulator test, which needs `/dev/kvm`. An earlier trial had saved a Go cache that these runs could read.
+
+| Job | Errand | GitHub | Errand / GitHub | Passed |
+|---|---|---|---|---|
+| api-chaos | 107 s | 78 s | 1.4 | 4 of 4 |
+| power-cut | 344 s | 173 s | 2.0 | 4 of 4 |
+| test-multiinstance | 277 s | 222 s | 1.2 | 4 of 4 |
+| test-postgres | 855 s | 462 s | 1.9 | 4 of 4 |
+| test-backend-suite | 1,912 s | 1,106 s | 1.7 | 2 of 4 |
+| test-backend-race 1/5 | 874 s | 459 s | 1.9 | 4 of 4 |
+| test-backend-race 2/5 | 804 s | 338 s | 2.4 | 4 of 4 |
+| test-backend-race 3/5 | 1,188 s | 538 s | 2.2 | 4 of 4 |
+| test-backend-race 4/5 | | 361 s | | 0 of 4 |
+| test-backend-race 5/5 | 594 s | 345 s | 1.7 | 3 of 4 |
+| test-frontend, app 1/3 | 1,206 s | 909 s | 1.3 | 4 of 4 |
+| test-frontend, app 2/3 | 1,144 s | 1,007 s | 1.1 | 4 of 4 |
+| test-frontend, app 3/3 | 1,086 s | 837 s | 1.3 | 4 of 4 |
+| test-frontend, other packages | 537 s | 292 s | 1.8 | 4 of 4 |
+| test-frontend, quark_widgets 1/2 | 644 s | 479 s | 1.3 | 4 of 4 |
+| test-frontend, quark_widgets 2/2 | 679 s | 457 s | 1.5 | 4 of 4 |
+
+Times are medians of the jobs that passed.
+
+- **Machine time:** 211 to 224 minutes a run, against about 135 on GitHub without the emulator test.
+- **Cost:** about $0.52 a run for the minutes jobs ran. The same jobs would cost about $1.62 on GitHub's 4-CPU runners
+  for private repositories, at $0.012 a minute. They are free for public ones. Errand's figure leaves out starting,
+  idle and system machines.
+- **Waiting:** a median of 14 minutes and at most 43, with 18 machines for four to ten runs.
+- **Starting from zero:** 6 min 9 s in the first trial, of which 3 min 7 s was the image download.
+- **CPU:** 43% of the cluster in use on average over 30 minutes.
+- **Failures:** PostgreSQL ran out of lock space because 8 CPUs run twice as many test packages at once as GitHub's 4
+  ([quark#5685](https://github.com/autobutler-org/quark/issues/5685)), and tests with short time limits failed on the
+  slower cores ([quark#5690](https://github.com/autobutler-org/quark/pull/5690)).
+
+## Round 1: split images
+
+2026-12-27, 08:07. The images from Quark commit `2053a43e4`, with one zstd layer for each tool. One download of each, on
+machines that were already up.
+
+| Image | Size | Download |
+|---|---|---|
+| Old `ci-full` | 3,393 MB | 3 min 4 s to 3 min 31 s, on 17 machines |
+| New `ci-full` | 3,098 MB | 1 min 39 s |
+| New `ci-frontend`, with Android | 2,934 MB | 1 min 7 s |
+| New `ci-backend` | 531 MB | 16 s |
+
+The old image was measured while most of those machines downloaded at once, right after they started. This has to be
+repeated on new machines before the difference is quoted.
+
+## Several Flutter compilers in one job
+
+2026-12-27, 08:07 to 08:41, while round 0 was finishing. Quark branch `5548_errand-parts-2`, which adds
+[quark#5666](https://github.com/autobutler-org/quark/pull/5666). One run for each setting:
+[2](https://github.com/autobutler-org/quark/actions/runs/52079177798),
+[3](https://github.com/autobutler-org/quark/actions/runs/52079186261) and
+[4](https://github.com/autobutler-org/quark/actions/runs/52079195055) compilers. Times are for the test step alone.
+
+| Group | 1 (round 0) | 2 | 3 | 4 |
+|---|---|---|---|---|
+| other packages | 319 s | 217 s | 229 s | 178 s |
+| quark_widgets 1/2 | 441 s | 292 s | 339 s | 344 s |
+| quark_widgets 2/2 | 449 s | 339 s | 332 s | 382 s |
+| app 1/3 | 955 s | 817 s | 908 s | killed |
+| app 2/3 | 968 s | 765 s, 1 test failed | 634 s, 1 test failed | killed |
+| app 3/3 | 868 s | 638 s | 676 s, 1 test failed | killed |
+
+- With 4 compilers, the runners of all three app groups were lost. The one checked had exited with code 137, and
+  machines had reached 13 to 14 GB, so the 12 GiB limit is the likely cause. GitHub took about nine minutes to report
+  that job as failed.
+- The failed tests are `photos_page_viewer_total_test.dart` (with 2 and with 3) and `image_viewer_geometry_test.dart`
+  (with 3). They passed with one compiler, so they may depend on timing. That is not confirmed.
+- Two compilers gave most of the gain. Repeat it before relying on the differences between 2, 3 and 4.
