@@ -76,15 +76,21 @@ $(HELM_UNITTEST): bin/helm-unittest-$(HELM_UNITTEST_VERSION)/plugin.yaml
 	@mkdir -p $(HELM_PLUGINS)
 	ln -sfn ../helm-unittest-$(HELM_UNITTEST_VERSION) $@
 
-doctor: ## check prerequisites and print the fix for anything missing
+# Repositories that use the runners, and the runner group they share.
+REPOS := autobutler-org/quark
+RUNNER_GROUP := errand
+
+doctor: ## check prerequisites and GitHub's fork settings, and print each fix
 	@ok=1; \
 	command -v curl >/dev/null || { echo "missing curl: install it with your package manager"; ok=0; }; \
 	command -v tar >/dev/null || { echo "missing tar: install it with your package manager"; ok=0; }; \
-	python3 -c 'from datetime import UTC' 2>/dev/null || { echo "missing python3 3.11 or newer: install it with your package manager"; ok=0; }; \
+	if python3 -c 'from datetime import UTC' 2>/dev/null; then \
+	  python3 scripts/check_forks.py --group "$(RUNNER_GROUP)" $(REPOS) || ok=0; \
+	else echo "missing python3 3.11 or newer: install it with your package manager"; ok=0; fi; \
 	[ -x bin/helm-$(HELM_VERSION) ] || { echo "missing helm $(HELM_VERSION): run 'make tools'"; ok=0; }; \
 	[ -x bin/kubeconform-$(KUBECONFORM_VERSION) ] || { echo "missing kubeconform $(KUBECONFORM_VERSION): run 'make tools'"; ok=0; }; \
 	[ -f bin/helm-unittest-$(HELM_UNITTEST_VERSION)/plugin.yaml ] || { echo "missing helm-unittest $(HELM_UNITTEST_VERSION): run 'make tools'"; ok=0; }; \
-	[ $$ok = 1 ] && echo "all good" || exit 1
+	[ $$ok = 1 ] && echo "no problems found" || exit 1
 
 # The chart pulls its dependencies into charts/errand/charts/ (gitignored).
 deps: $(HELM) ## fetch the chart's dependencies from Chart.lock
@@ -108,10 +114,10 @@ validate: deps $(KUBECONFORM) ## validate rendered manifests with kubeconform
 test: deps $(HELM_UNITTEST) ## run the helm-unittest suites in charts/errand/tests
 	$(HELM) unittest $(CHART)
 
-unit: ## test the job report script on recorded GitHub data
+unit: ## test the job report and fork settings scripts
 	python3 test/test_report.py
+	python3 test/test_forks.py
 
-REPOS := autobutler-org/quark
 report: ## print yesterday's job report for REPOS (needs GH_TOKEN)
 	@python3 scripts/report.py $(REPOS)
 

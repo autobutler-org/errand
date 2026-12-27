@@ -32,7 +32,7 @@ To start from a bare Linux machine, with no cloud account, follow [the k3s guide
 also covers sizing and when to use Talos instead.
 
 Runners start a privileged Docker container, so **a job can take over its node**. Never let a pull
-request from a fork reach them. Restrict the runner group to chosen repositories.
+request from a fork reach them: see [Security](#security) before the first job.
 
 ## Values
 
@@ -68,6 +68,11 @@ runners:
     resources:
       limits: { cpu: 15000m, memory: 26Gi }
 
+networkPolicy:
+  enabled: true
+  blockedCIDRs: []                 # more ranges to block, such as a public Kubernetes API address
+  egress: []                       # more egress rules, such as one for a private registry
+
 telemetry:
   clusterName: my-cluster
   environment: production
@@ -89,6 +94,46 @@ into `charts/errand/templates/_gha-rs-*.tpl`, and the controller's service accou
 and namespace come from this release, so nothing calls `lookup`.
 [`charts/errand/ci/values.yaml`](charts/errand/ci/values.yaml) sets every kind of
 field, and [`examples/k3s.yaml`](examples/k3s.yaml) is a small one to copy.
+
+## Security
+
+**Never run a pull request from a fork on these runners.** They run under runc, in a pod with a
+privileged container, which does not contain hostile code. An `if:` in the workflow that skips forks
+does not help, because the author of the pull request can edit the workflow. GitHub's settings can:
+
+| Setting | Where | Value |
+|---|---|---|
+| Runner group, repository access | organization **Settings > Actions > Runner groups** | **Selected repositories**, listing only those that need errand |
+| Runner group, public repositories | same page | clear **Allow public repositories** |
+| Private repository, fork pull requests | repository **Settings > Actions > General** | clear **Run workflows from fork pull requests** |
+| Public repository, fork approval | repository **Settings > Actions > General** | **Require approval for all external contributors** |
+
+Only the runner group keeps a public repository's forks out. Approval is weaker: once a maintainer
+approves a run, the fork's code runs on the node. Use GitHub-hosted runners for public repositories.
+
+`make doctor` reads these settings, except the list of selected repositories, and prints each one to
+change. It says so when the token cannot read one: runner groups need an organization owner's token
+with the `admin:org` scope, and repository settings need an administrator's with `repo`.
+
+```bash
+export GH_TOKEN="$(gh auth token)"
+make doctor REPOS="my-org/app my-org/api" RUNNER_GROUP=errand
+```
+
+### Network policy
+
+The chart installs a `NetworkPolicy`, `errand-runners`, that lets runner pods reach cluster DNS and the
+public internet, GitHub and container registries included. It blocks private and link-local addresses,
+which covers other pods, node metadata (`169.254.169.254`) and most Kubernetes API servers.
+
+- **It is a second layer only.** A privileged pod can take over its node and bypass the policy, so it
+  does not make fork pull requests safe.
+- The cluster's CNI has to enforce network policies. Some ignore them without an error.
+- If the Kubernetes API has a public address, or pods or Services use public ranges, add them to
+  `networkPolicy.blockedCIDRs`.
+- Jobs that need a private address, such as a registry or GitHub Enterprise Server, need a rule in
+  `networkPolicy.egress`. So does cluster DNS that is not labeled `k8s-app: kube-dns` in `kube-system`.
+- It does not apply to runners with `hostNetwork: true`.
 
 ## Telemetry
 
@@ -154,10 +199,12 @@ set on this repository, it says that the minutes were not compared. The workflow
 
 Run `make help` for the targets. `make tools` downloads the pinned helm, kubeconform and
 helm-unittest into `bin/`; `make check` lints the chart and validates the rendered manifests
-(ARC's CRDs included) with the CI values and every file in `examples/`, runs the unit tests in `charts/errand/tests/` and `test/test_report.py`, and runs `make drift`,
+(ARC's CRDs included) with the CI values and every file in `examples/`, runs the unit tests in
+`charts/errand/tests/` and `test/test_*.py`, and runs `make drift`,
 which diffs one runner against upstream `gha-runner-scale-set` at the chart's appVersion.
 CI runs the same thing, and `make e2e`, which needs Docker and kind.
-`make doctor` reports anything missing and how to fix it.
+`make doctor` reports missing tools and GitHub settings that are [open to forks](#security), and how to
+fix them.
 
 ## Releasing
 

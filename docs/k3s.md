@@ -5,7 +5,8 @@ account: the only outside services are GitHub and the public registries the imag
 
 Jobs run beside a privileged Docker daemon, so **a job can take over the machine**. Use a machine
 that does nothing else and holds nothing you would mind a job reading. Never let a pull request from
-a fork run on it.
+a fork run on it: the README's [Security](../README.md#security) section lists the GitHub settings to check
+before the first job.
 
 ## 1. Check the machine
 
@@ -194,6 +195,7 @@ other pod needs the room, and every job finds a warm runner.
 | Runner pod is `Pending` | `kubectl -n errand describe pod <name>`. `Insufficient cpu` or `memory` means the maximum is too high; a node selector mismatch means `arch` is wrong. |
 | Job stays queued with an idle runner | `runs-on` must be `errand-<label>`, and the runner group must allow the repository. |
 | Pods are `Evicted` | The disk is full. Add space or lower `maxRunners`. |
+| Jobs cannot reach a private address | Chart releases after 0.2.0 install a [network policy](../README.md#network-policy), which k3s enforces. It blocks private addresses, your own network included. Allow the ones jobs need in `networkPolicy.egress`. |
 | Pods cannot reach GitHub | The firewall rules in step 1. |
 
 ## When Talos is a better choice
@@ -221,13 +223,14 @@ Choose **Talos** when at least one of these holds:
 Talos does not make untrusted jobs safe. A privileged job can still take over the node, so the
 warning at the top applies there as well.
 
-Three steps differ from this guide on a single Talos machine:
+Four things differ from this guide on a single Talos machine:
 
 - [Let workloads run on the control plane node](https://docs.siderolabs.com/talos/latest/deploy-and-manage-workloads/workloads-on-controlplane),
   or no runner can be scheduled. The setting depends on the Talos version.
 - Talos [blocks privileged pods by default](https://docs.siderolabs.com/kubernetes-guides/security/pod-security).
   Allow them in errand's namespace:
   `kubectl label namespace errand pod-security.kubernetes.io/enforce=privileged`.
+- Check that the cluster's network plugin enforces network policies. Without that, errand's policy does nothing.
 - Reserve system CPU and memory with `systemReserved` under `config` in the
   [`KubeletConfig`](https://docs.siderolabs.com/talos/latest/reference/configuration/kubernetes/kubeletconfig)
   document (before Talos 1.14, under `machine.kubelet.extraConfig`), and leave
