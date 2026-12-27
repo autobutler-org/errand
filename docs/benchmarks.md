@@ -163,6 +163,44 @@ Seconds for the whole run, added up over its jobs:
   `TestCloneManyOverlappingStrokesStayLinearAndBounded` (both are in
   [quark#5685](https://github.com/autobutler-org/quark/issues/5685) or fixed on `main`).
 
+## Round 3: two Flutter compilers, and PostgreSQL in memory
+
+2026-12-27, 12:08 to 12:57. One change for each side, since no job runs both. Frontend jobs run two compilers
+(`FRONTEND_TEST_PARTS=2` and `FRONTEND_SUITE_JOBS=2`). Backend jobs start PostgreSQL with `--tmpfs /var/lib/postgresql`,
+so it does not wait for the machine's disk. Runs [A](https://github.com/autobutler-org/quark/actions/runs/52106221852)
+and [B](https://github.com/autobutler-org/quark/actions/runs/52109235248).
+
+Times are for the test step alone. It ends early in a job that failed.
+
+| Job | Round 2 B | A | B |
+|---|---|---|---|
+| api-chaos | 101 s | 115 s | 102 s |
+| power-cut | 296 s | 306 s | 286 s |
+| test-backend-race 1/5 | 754 s | 643 s | 651 s |
+| test-backend-race 2/5 | 743 s | 648 s | 566 s |
+| test-backend-race 3/5 | 1,000 s | 918 s | 936 s |
+| test-backend-race 4/5 | 556 s, failed | 560 s, failed | 490 s, failed |
+| test-backend-race 5/5 | 571 s | 447 s | 474 s |
+| test-backend-suite | 1,651 s | 1,216 s, failed | 1,209 s, failed |
+| test-multiinstance | 206 s | 196 s | 291 s |
+| test-postgres | 714 s | 624 s | 616 s |
+| test-frontend, app 1/3 | 861 s | 798 s | 739 s |
+| test-frontend, app 2/3 | 823 s | 623 s | 596 s |
+| test-frontend, app 3/3 | 894 s | 658 s, failed | 717 s |
+| test-frontend, other packages | 331 s | 204 s | 205 s |
+| test-frontend, quark_widgets 1/2 | 363 s | 311 s | 293 s |
+| test-frontend, quark_widgets 2/2 | 482 s | 333 s | 325 s |
+
+- **Machine time:** 180 minutes for A and 175 for B, against 205. The real figure is a few minutes higher, because the
+  failed backend suite skipped its integration tests, about 130 s.
+- **Start to finish:** 25 and 23 minutes, against 35. The backend suite is the longest job, so that is also too low.
+- **Two compilers:** 10 to 38% less test time in every frontend group.
+- **PostgreSQL in memory:** about 13% less in `test-postgres` and 6 to 24% less in most race groups. It costs one line and
+  should help on any runner. Jobs that hardly use PostgreSQL did not change.
+- **Failures:** PostgreSQL's lock space in the backend suite both times, and the HEIC limit in race 4/5. In A,
+  `image_viewer_geometry_test.dart` (the Straighten tab and `lensProfile`) failed, the same test as with three compilers
+  before, so it depends on timing.
+
 ## Several Flutter compilers in one job
 
 2026-12-27, 08:07 to 08:41, while round 0 was finishing. Quark branch `5548_errand-parts-2`, which adds
