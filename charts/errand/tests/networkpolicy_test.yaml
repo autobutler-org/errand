@@ -1,0 +1,96 @@
+suite: network policy
+templates:
+  - templates/networkpolicy.yaml
+release:
+  namespace: ci-runners
+set:
+  telemetry.enabled: false
+tests:
+  - it: selects runner pods only and limits what they can reach
+    asserts:
+      - hasDocuments:
+          count: 1
+      - isKind:
+          of: NetworkPolicy
+      - equal:
+          path: metadata.name
+          value: errand-runners
+      - equal:
+          path: metadata.namespace
+          value: ci-runners
+      - equal:
+          path: spec
+          value:
+            # The label ARC sets on every runner pod; listeners do not have it.
+            podSelector:
+              matchLabels: { actions-ephemeral-runner: "True" }
+            policyTypes: [Egress]
+            egress:
+              - to:
+                  - namespaceSelector:
+                      matchLabels: { kubernetes.io/metadata.name: kube-system }
+                    podSelector:
+                      matchLabels: { k8s-app: kube-dns }
+                  - ipBlock: { cidr: 169.254.20.10/32 }
+                ports:
+                  - { protocol: UDP, port: 53 }
+                  - { protocol: TCP, port: 53 }
+              - to:
+                  - ipBlock:
+                      cidr: 0.0.0.0/0
+                      except:
+                        - 10.0.0.0/8
+                        - 172.16.0.0/12
+                        - 192.168.0.0/16
+                        - 100.64.0.0/10
+                        - 169.254.0.0/16
+                        - 168.63.129.16/32
+                  - ipBlock:
+                      cidr: ::/0
+                      except: ["fc00::/7", "fe80::/10"]
+
+  - it: blocks more ranges, each in its own address family
+    set:
+      networkPolicy.blockedCIDRs: [203.0.113.7/32, "2001:db8::/32"]
+    asserts:
+      - contains:
+          path: spec.egress[1].to[0].ipBlock.except
+          content: 203.0.113.7/32
+      - contains:
+          path: spec.egress[1].to[0].ipBlock.except
+          content: 169.254.0.0/16
+      - notContains:
+          path: spec.egress[1].to[0].ipBlock.except
+          content: 2001:db8::/32
+      - contains:
+          path: spec.egress[1].to[1].ipBlock.except
+          content: 2001:db8::/32
+
+  - it: appends extra egress rules
+    set:
+      networkPolicy.egress:
+        - to: [{ ipBlock: { cidr: 10.1.2.3/32 } }]
+          ports: [{ protocol: TCP, port: 443 }]
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 3
+      - equal:
+          path: spec.egress[2]
+          value:
+            to: [{ ipBlock: { cidr: 10.1.2.3/32 } }]
+            ports: [{ protocol: TCP, port: 443 }]
+
+  - it: renders nothing when disabled
+    set:
+      networkPolicy.enabled: false
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: rejects an address without a prefix length
+    set:
+      networkPolicy.blockedCIDRs: [203.0.113.7]
+    asserts:
+      - failedTemplate:
+          errorPattern: blockedCIDRs

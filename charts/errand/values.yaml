@@ -63,6 +63,18 @@ defaults:
 #       limits: { cpu: 15000m, memory: 26Gi }
 runners: []
 
+# Limits runner pods to cluster DNS and the public internet, which keeps jobs
+# from the Kubernetes API, node metadata and other pods. A second layer only: a
+# privileged pod can bypass it, and the cluster's CNI has to enforce it.
+networkPolicy:
+  enabled: true
+  # More ranges to block, on top of the private and link-local ones. Add a
+  # public Kubernetes API address, and any public ranges that pods or Services use.
+  blockedCIDRs: []
+  # More egress rules, as in a NetworkPolicy, for private addresses that jobs
+  # need: a registry, a GitHub Enterprise Server, DNS outside kube-system.
+  egress: []
+
 # One OpenTelemetry Collector that scrapes ARC, the kubelets and the Kubernetes
 # API and sends metrics over OTLP/HTTP. No logs or traces.
 telemetry:

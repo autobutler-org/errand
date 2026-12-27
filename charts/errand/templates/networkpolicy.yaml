@@ -1,0 +1,59 @@
+{{- /*
+A second layer only. Runner pods are privileged, so a hostile job can reach the
+node and leave this policy behind. It also needs a CNI that enforces policies.
+*/}}
+{{- with .Values.networkPolicy }}
+{{- if .enabled }}
+{{- /* Private ranges hold pods, Services and most API servers. */}}
+{{- $v4 := list "10.0.0.0/8" "172.16.0.0/12" "192.168.0.0/16" "100.64.0.0/10" }}
+{{- /* Node metadata: 169.254.169.254 on most clouds, 168.63.129.16 on Azure. */}}
+{{- $v4 = concat $v4 (list "169.254.0.0/16" "168.63.129.16/32") }}
+{{- $v6 := list "fc00::/7" "fe80::/10" }}
+{{- range .blockedCIDRs }}
+{{- if contains ":" . }}
+{{- $v6 = append $v6 . }}
+{{- else }}
+{{- $v4 = append $v4 . }}
+{{- end }}
+{{- end }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: errand-runners
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    app.kubernetes.io/name: errand-runners
+    app.kubernetes.io/instance: {{ $.Release.Name }}
+spec:
+  # ARC sets this label on every runner pod, and on nothing else.
+  podSelector:
+    matchLabels:
+      actions-ephemeral-runner: "True"
+  policyTypes: [Egress]
+  egress:
+    # Cluster DNS, and the address NodeLocal DNSCache uses.
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+        - ipBlock:
+            cidr: 169.254.20.10/32
+      ports:
+        - { protocol: UDP, port: 53 }
+        - { protocol: TCP, port: 53 }
+    # The public internet: GitHub, container registries, package mirrors.
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: {{- toYaml $v4 | nindent 14 }}
+        - ipBlock:
+            cidr: ::/0
+            except: {{- toYaml $v6 | nindent 14 }}
+    {{- with .egress }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+{{- end }}
+{{- end }}
