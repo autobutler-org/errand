@@ -10,7 +10,7 @@ has 4 CPUs and 16 GB. Times are UTC. The discussion, and a list of every job tha
 | | |
 |---|---|
 | Cluster | DigitalOcean Kubernetes 1.36.6, `nyc3` |
-| Machines | `s-8vcpu-16gb` (8 shared CPUs, 16 GB), $0.143 an hour, 0 to 18 of them, one job on each |
+| Machines | `s-8vcpu-16gb` (8 shared CPUs, 16 GB), $0.143 an hour, 0 to 18 of them, one job on each. AMD from round 4 |
 | Runner limits | 8 CPUs, 12 GiB |
 | Errand | chart 0.2.0, ARC 0.15.1 |
 | Image | `quark/ci-full:latest`, 3,393 MB, one gzip layer, unless the round says otherwise |
@@ -200,6 +200,44 @@ Times are for the test step alone. It ends early in a job that failed.
 - **Failures:** PostgreSQL's lock space in the backend suite both times, and the HEIC limit in race 4/5. In A,
   `image_viewer_geometry_test.dart` (the Straighten tab and `lensProfile`) failed, the same test as with three compilers
   before, so it depends on timing.
+
+## Round 4: AMD machines
+
+2026-12-27, 13:03 to 14:00. The `quark` pool moves from `s-8vcpu-16gb` to `s-8vcpu-16gb-amd`: the same 8 shared CPUs and
+16 GB, at $0.167 an hour instead of $0.143, and at most 15 machines instead of 18. PostgreSQL also starts with
+`max_locks_per_transaction=512`. Runs [A](https://github.com/autobutler-org/quark/actions/runs/52112674359) and
+[B](https://github.com/autobutler-org/quark/actions/runs/52116261810).
+
+**Every job passed in both runs**, for the first time.
+
+| Job | Tests, round 3 B | Tests, A | Tests, B | Whole job, B | Whole job, GitHub |
+|---|---|---|---|---|---|
+| api-chaos | 102 s | 76 s | 65 s | 98 s | 78 s |
+| power-cut | 286 s | 272 s | 229 s | 246 s | 173 s |
+| test-backend-race 1/5 | 651 s | 537 s | 466 s | 539 s | 459 s |
+| test-backend-race 2/5 | 566 s | 498 s | 482 s | 554 s | 338 s |
+| test-backend-race 3/5 | 936 s | 633 s | 509 s | 576 s | 538 s |
+| test-backend-race 4/5 | 490 s, failed | 422 s | 326 s | 391 s | 361 s |
+| test-backend-race 5/5 | 474 s | 365 s | 279 s | 344 s | 345 s |
+| test-backend-suite | 1,209 s, failed | 1,054 s | 1,048 s | 1,413 s | 1,106 s |
+| test-multiinstance | 291 s | 247 s | 234 s | 266 s | 222 s |
+| test-postgres | 616 s | 708 s | 529 s | 604 s | 462 s |
+| test-frontend, app 1/3 | 739 s | 511 s | 515 s | 655 s | 909 s |
+| test-frontend, app 2/3 | 596 s | 512 s | 501 s | 704 s | 1,007 s |
+| test-frontend, app 3/3 | 717 s | 447 s | 421 s | 610 s | 837 s |
+| test-frontend, other packages | 205 s | 151 s | 162 s | 357 s | 292 s |
+| test-frontend, quark_widgets 1/2 | 293 s | 231 s | 221 s | 397 s | 479 s |
+| test-frontend, quark_widgets 2/2 | 325 s | 265 s | 263 s | 453 s | 457 s |
+
+- **Machine time:** 148 minutes for A and 137 for B, against 175 to 180 in round 3, whose failed jobs ended early. GitHub
+  takes about 135, without two compilers or PostgreSQL in memory, which would help there too.
+- **Cost of the minutes jobs ran:** about $0.40 a run. Round 0 cost $0.52, and GitHub's 4-CPU runners would cost $1.62
+  for a private repository. This leaves out starting, idle and system machines.
+- **Start to finish:** 29 and 27 minutes. This is the first round whose backend suite ran to the end, and it decides the
+  figure: 21 to 24 minutes after a wait of 2 to 3. Splitting it would help more than faster machines.
+- **PostgreSQL's locks:** no failure in two runs with 512, against two of two before.
+- **The HEIC test passed** both times. Its time limit is unchanged, so this is the faster CPU.
+- **One slow checkout:** 194 s in B's backend suite, usually about 5 s. Not explained.
 
 ## Several Flutter compilers in one job
 
