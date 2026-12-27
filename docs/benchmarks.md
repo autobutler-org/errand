@@ -362,7 +362,7 @@ frontend job. Backend runners ask for 3.5 CPUs and 5 GiB and may use 8 and 7. Fr
 - **Machine time fell by about a quarter**, and runs took about as long as before. Each job is slower, but two run at
   once. This matches GitHub's machine time for the first time, on machines that cost less than a quarter as much a
   minute.
-- **Five fewer machines to start.** Eight to ten jobs in each run began within 30 seconds.
+- **Five fewer machines to start.** 7 of 21 jobs in A and 14 in B began within about 30 seconds, against 3 in round 6 A.
 - **B did well in spite of a cold cache.** GitHub had dropped `sqlc` again, and ten jobs built it, 82 to 122 s each. The
   images hold `sqlc` already, which round 8 uses.
 - **Failure:** race 5/5 in B, before any test. GitHub had dropped the RAW photo samples too, and the site they come from
