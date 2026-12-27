@@ -61,18 +61,58 @@ Times are medians of the jobs that passed.
 
 ## Round 1: split images
 
-2026-12-27, 08:07. The images from Quark commit `2053a43e4`, with one zstd layer for each tool. One download of each, on
-machines that were already up.
+2026-12-27, 09:44 to 10:59. The tests of round 0, with each job on the image for its side of Quark: `ci-backend` or
+`ci-frontend`, one zstd layer for each tool. Two runs, one after the other, both on new machines:
+[A](https://github.com/autobutler-org/quark/actions/runs/52089936796), with no caches because GitHub had dropped the ones
+round 0 used, and [B](https://github.com/autobutler-org/quark/actions/runs/52094803800), with the caches A saved. B is the
+one to compare with round 0. An earlier attempt was canceled at 09:44, before any job started, because the backend image
+set `GOBIN` to a directory jobs cannot write.
 
-| Image | Size | Download |
+| Image | Size | Download on a new machine |
 |---|---|---|
-| Old `ci-full` | 3,393 MB | 3 min 4 s to 3 min 31 s, on 17 machines |
-| New `ci-full` | 3,098 MB | 1 min 39 s |
-| New `ci-frontend`, with Android | 2,934 MB | 1 min 7 s |
-| New `ci-backend` | 531 MB | 16 s |
+| Old `ci-full` | 3,393 MB | 3 min 4 s to 3 min 31 s |
+| New `ci-frontend`, with Android | 2,934 MB | 1 min 13 s to 1 min 25 s |
+| New `ci-backend` | 531 MB | 19 to 23 s |
 
-The old image was measured while most of those machines downloaded at once, right after they started. This has to be
-repeated on new machines before the difference is quoted.
+**The download is no longer the longest part of the wait.** Medians for jobs that needed a new machine:
+
+| | A, backend | A, frontend | B, backend | B, frontend |
+|---|---|---|---|---|
+| Until the machine is ready | 107 s | 108 s | 155 s | 155 s |
+| Images and containers | 36 s | 91 s | 41 s | 106 s |
+| Runner takes the job | 3 s | 3 s | 3 s | 3 s |
+
+**The jobs are not faster.** Nothing in this round changed what runs inside them.
+
+| Job | Round 0 | A, no caches | B |
+|---|---|---|---|
+| api-chaos | 107 s | 404 s | 111 s |
+| power-cut | 344 s | 427 s | 402 s |
+| test-multiinstance | 277 s | 572 s | 296 s |
+| test-postgres | 855 s | 948 s | 905 s |
+| test-backend-suite | 1,912 s | 2,200 s | 1,610 s, failed |
+| test-backend-race 1/5 | 874 s | 1,272 s | 905 s |
+| test-backend-race 2/5 | 804 s | 1,108 s | 879 s |
+| test-backend-race 3/5 | 1,188 s | 1,437 s | 1,258 s |
+| test-backend-race 4/5 |  | 792 s, failed | 788 s, failed |
+| test-backend-race 5/5 | 594 s | 741 s | 708 s |
+| test-frontend, app 1/3 | 1,206 s | 1,444 s | 1,192 s |
+| test-frontend, app 2/3 | 1,144 s | 1,378 s | 1,258 s |
+| test-frontend, app 3/3 | 1,086 s | 1,222 s | 1,193 s |
+| test-frontend, other packages | 537 s | 808 s | 586 s |
+| test-frontend, quark_widgets 1/2 | 644 s | 835 s | 757 s |
+| test-frontend, quark_widgets 2/2 | 679 s | 863 s | 728 s |
+
+- **Machine time:** 275 minutes for A and 227 for B, against 211 to 224 in round 0.
+- **Start to finish:** 42 minutes for A and 32 for B. Round 0 had four to ten runs sharing the machines, so its 44 to 77
+  minutes are not comparable.
+- **Cold caches cost 48 machine minutes.** Jobs built `sqlc` themselves (about 110 s each) and spent 80 to 337 s saving a
+  Go cache. Every Go job tried to save the same one.
+- **Setup is still slow with caches.** Restoring 891 MB of Go cache takes about 65 s, and Flutter and Node take about
+  175 s, because the setup actions download what the image already has. Round 2 is about this.
+- **Failures:** the HEIC time limit in race 4/5 in both runs, fixed since in
+  [quark#5690](https://github.com/autobutler-org/quark/pull/5690), and PostgreSQL's lock space in B
+  ([quark#5685](https://github.com/autobutler-org/quark/issues/5685)). Both were in round 0 too.
 
 ## Several Flutter compilers in one job
 
