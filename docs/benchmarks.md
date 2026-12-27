@@ -323,6 +323,52 @@ Quark's race tests. Its tests take turns by name inside `internal/photos` and mo
 - **Waiting:** jobs on a new machine waited 3 to 6 minutes. Two more jobs than round 5 means more machines to start, and
   the pool stops at 15.
 
+## Round 7: two jobs on one machine
+
+2026-12-27, 15:39 to 16:25. The runners ask for less, so a machine takes two backend jobs, or one backend and one
+frontend job. Backend runners ask for 3.5 CPUs and 5 GiB and may use 8 and 7. Frontend runners ask for 3.5 CPUs and
+7,500 MiB and may use 8 and 9 GiB, so two of them never share a machine. Runs
+[A](https://github.com/autobutler-org/quark/actions/runs/52131641818) and
+[B](https://github.com/autobutler-org/quark/actions/runs/52134217720).
+
+| Whole run | Round 6 A | Round 6 B | A | B | GitHub |
+|---|---|---|---|---|---|
+| Machines used | 15 | 15 | 10 | 10 | |
+| Machine time, a machine with two jobs counted once | 134 min | 160 min | 114 min | 105 min | 106 min |
+| Time of all jobs added up | 134 min | 160 min | 175 min | 169 min | 106 min |
+| Start to finish | 19.6 min | 24.2 min | 20.6 min | 20.2 min | 16.1 min |
+| Cost of that machine time | $0.37 | $0.44 | $0.32 | $0.29 | $1.27, private |
+
+| Whole job | Round 6 A | Round 6 B | A | B |
+|---|---|---|---|---|
+| api-chaos | 139 s | 146 s | 232 s | 197 s |
+| power-cut | 272 s | 288 s | 284 s | 303 s |
+| test-backend-race 1/5 | 521 s | 658 s | 710 s | 786 s |
+| test-backend-race 2/5 | 670 s | 1,039 s | 971 s | 903 s |
+| test-backend-race 3/5 | 313 s | 436 s | 545 s | 836 s |
+| test-backend-race 4/5 | 360 s | 364 s | 531 s | 817 s |
+| test-backend-race 5/5 | 277 s | 286 s | 386 s | 351 s, failed |
+| test-backend-suite 1/3 | 688 s | 602 s | 764 s | 1,094 s |
+| test-backend-suite 2/3 | 537 s | 606 s | 698 s | 559 s |
+| test-backend-suite 3/3 | 495 s | 574 s | 914 s | 518 s |
+| test-multiinstance | 311 s | 331 s | 419 s | 416 s |
+| test-frontend, app 1/3 | 647 s | 783 s | 939 s | 521 s |
+| test-frontend, app 2/3 | 701 s | 924 s | 837 s | 653 s |
+| test-frontend, app 3/3 | 867 s | 1,079 s | 917 s | 1,013 s |
+| test-frontend, other packages | 357 s | 416 s | 410 s | 234 s |
+| test-frontend, quark_widgets 1/2 | 433 s | 511 s | 410 s | 539 s |
+| test-frontend, quark_widgets 2/2 | 443 s | 519 s | 535 s | 396 s |
+
+- **Machine time fell by about a quarter**, and runs took about as long as before. Each job is slower, but two run at
+  once. This matches GitHub's machine time for the first time, on machines that cost less than a quarter as much a
+  minute.
+- **Five fewer machines to start.** Eight to ten jobs in each run began within 30 seconds.
+- **B did well in spite of a cold cache.** GitHub had dropped `sqlc` again, and ten jobs built it, 82 to 122 s each. The
+  images hold `sqlc` already, which round 8 uses.
+- **Failure:** race 5/5 in B, before any test. GitHub had dropped the RAW photo samples too, and the site they come from
+  timed out five times. A cache in the cluster would have prevented it.
+- **Memory:** a machine with two backend jobs reached 8.7 of 15.6 GiB.
+
 ## Several Flutter compilers in one job
 
 2026-12-27, 08:07 to 08:41, while round 0 was finishing. Quark branch `5548_errand-parts-2`, which adds
