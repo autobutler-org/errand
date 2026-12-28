@@ -226,7 +226,8 @@ func find(files []File, name string) (match, error) {
 		choices = append(choices, one.file.name()+"/"+strings.TrimPrefix(name, one.file.name()+"/"))
 	}
 	for _, file := range files {
-		if name == file.name() || name == path.Base(file.Path) {
+		only := len(file.Manifest.Jobs) == 1 && len(found) == 1 && found[0].file.Path == file.Path
+		if !only && (name == file.name() || name == path.Base(file.Path)) {
 			found = append(found, match{file, slices.Sorted(maps.Keys(file.Manifest.Jobs)), -1})
 			choices = append(choices, path.Base(file.Path))
 		}
