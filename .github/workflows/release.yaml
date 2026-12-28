@@ -18,7 +18,7 @@ concurrency:
 jobs:
   release:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
@@ -39,7 +39,7 @@ jobs:
           go-version-file: go.mod
       - name: Check
         if: steps.version.outputs.new
-        run: make check e2e
+        run: make check e2e jobs
       - name: Build the errand program
         if: steps.version.outputs.new
         env:

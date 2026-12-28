@@ -1,0 +1,22 @@
+[
+  {"manifest": ".errand/keys.yaml", "job": "build", "copy": 0, "result": "passed", "kept": ["build.log", "out/program"]},
+  {"manifest": ".errand/keys.yaml", "job": "cached", "copy": 0, "result": "passed", "kept": ["here", "home"]},
+  {"manifest": ".errand/keys.yaml", "job": "code", "copy": 0, "result": "passed"},
+  {"manifest": ".errand/keys.yaml", "job": "daemon", "copy": 0, "result": "passed", "kept": ["output"]},
+  {"manifest": ".errand/keys.yaml", "job": "environment", "copy": 0, "result": "passed"},
+  {"manifest": ".errand/keys.yaml", "job": "inputs", "copy": 0, "result": "passed"},
+  {"manifest": ".errand/keys.yaml", "job": "other-cpu", "copy": 0, "result": "passed"},
+  {"manifest": ".errand/keys.yaml", "job": "test", "copy": 0, "result": "passed", "kept": ["part-0"]},
+  {"manifest": ".errand/keys.yaml", "job": "test", "copy": 1, "result": "passed", "kept": ["part-1"]},
+  {"manifest": ".errand/keys.yaml", "job": "report", "copy": 0, "result": "passed", "kept": ["report"]},
+  {"manifest": ".errand/keys.yaml", "job": "service", "copy": 0, "result": "passed"},
+  {"manifest": ".errand/failures.yaml", "job": "after", "copy": 0, "result": "not run"},
+  {"manifest": ".errand/failures.yaml", "job": "greedy", "copy": 0, "result": "failed", "step": "fill"},
+  {"manifest": ".errand/failures.yaml", "job": "service", "copy": 0, "result": "failed"},
+  {"manifest": ".errand/failures.yaml", "job": "slow", "copy": 0, "result": "failed", "step": "sleep 100"},
+  {"manifest": ".errand/failures.yaml", "job": "step", "copy": 0, "result": "failed", "step": "second", "kept": ["kept/file"]},
+  {"manifest": ".errand/push.yaml", "job": "pushed", "copy": 0, "result": "passed"},
+  {"manifest": ".errand/tag.yaml", "job": "tagged", "copy": 0, "result": "passed"},
+  {"manifest": ".errand/schedule.yaml", "job": "nightly", "copy": 0, "result": "passed"},
+  {"manifest": ".errand/kvm.yaml", "job": "kvm", "copy": 0, "result": "passed"}
+]

@@ -1,0 +1,109 @@
+# Jobs that pass, and use every key but kvm, which few machines have.
+when: [change]
+
+defaults:
+  cpu: 1
+  memory: 512Mi
+  timeout: 5m
+  env:
+    GREETING: hello
+    PLAIN: $HOME
+
+jobs:
+  # The defaults of a job are merged by name in env, and nothing expands a value.
+  environment:
+    env:
+      GREETING: goodbye
+    steps:
+      - env: |
+          test "$GREETING $PLAIN" = 'goodbye $HOME'
+          test "$CI $ERRAND_EVENT $ERRAND_TARGET" = 'true change main'
+          test "$ERRAND_INDEX of $ERRAND_TOTAL" = '0 of 1'
+          test -z "${ERRAND_TAG-}"
+          errand version
+      - a variable stays in its step: export LEFT=1; cd /; sleep 1000 &
+      - test -z "${LEFT-}" && test -f go.mod
+      - nothing runs in the background: "! grep -l sleep /proc/[0-9]*/comm"
+
+  # Without image a job has Errand's own.
+  code:
+    tools: [go]
+    cpu: 2
+    memory: 1Gi
+    steps:
+      - programs: which bash curl gcc git jq make openssl python3
+      - not root: test "$(id -u)" != 0
+      - nothing to commit: |
+          git diff-index --quiet HEAD
+          test -z "$(git status --porcelain)"
+          git rev-parse HEAD "origin/$ERRAND_TARGET"
+      - version from go.mod: go version | grep go1.27.5
+
+  build:
+    image: ubuntu:26.04
+    steps:
+      - mkdir out; echo built > out/program; echo log > build.log
+    keep: [out/, "*.log"]
+
+  test:
+    image: ubuntu:26.04
+    needs: [build]
+    parallel: 2
+    steps:
+      - grep built out/program
+      - echo "$ERRAND_INDEX of $ERRAND_TOTAL" > "part-$ERRAND_INDEX"
+    keep: [part-*]
+
+  report:
+    needs: [test]
+    steps:
+      - cat part-0 part-1 > report
+      - test ! -e out
+    keep: [report]
+
+  service:
+    tools: [postgres-client@19]
+    memory: 1Gi
+    services:
+      postgres:
+        image: postgres:19
+        env:
+          POSTGRES_PASSWORD: secret
+        ready: pg_isready -h 127.0.0.1
+    env:
+      PGPASSWORD: secret
+    steps:
+      - psql -h 127.0.0.1 -U postgres -c 'select 1'
+      - pg_dumpall -h 127.0.0.1 -U postgres | grep 'database cluster dump complete'
+
+  # Each run adds a line to both.
+  cached:
+    cache: [~/.cache/example, cached]
+    steps:
+      - mkdir -p ~/.cache/example cached; echo x >> ~/.cache/example/home; echo x >> cached/here
+      - cp ~/.cache/example/home home; cp cached/here here
+    keep: [home, here]
+
+  inputs:
+    inputs: [data/input.txt, "**/*.mod"]
+    steps:
+      - test -f data/input.txt && test -f go.mod
+      - test ! -e data/other.txt
+      - git does not miss them: test -z "$(git status --porcelain)"
+
+  other-cpu:
+    image: ubuntu:26.04
+    arch: amd64
+    steps:
+      - test "$(uname -m)" = x86_64
+
+  daemon:
+    access: [docker]
+    memory: 1Gi
+    steps:
+      - docker run --rm -v "$PWD:/src" busybox:1.37 cat /src/data/input.txt | tee output
+      - ports are at 127.0.0.1: |
+          docker run -d -p 8000:80 busybox:1.37 sh -c 'echo hi > /index.html; httpd -f -h /'
+          for _ in $(seq 50); do (echo > /dev/tcp/127.0.0.1/8000) 2> /dev/null && exit; sleep 0.1; done
+          exit 1
+    keep: [output]

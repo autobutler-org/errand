@@ -5,9 +5,9 @@ GitHub's [Actions Runner Controller](https://github.com/actions/actions-runner-c
 (chart 0.15.1). You list runner labels, images and sizes; the chart installs the ARC
 controller and one runner scale set per label.
 
-A [manifest of our own](docs/manifest.md), for jobs that also run on a laptop and for any git server, is
-planned. Nothing runs it yet, but the `errand` program can already
-[check one](docs/manifest.md#check-a-manifest).
+A [manifest of our own](docs/manifest.md) is for jobs that run on a laptop as well, and later on a cluster for
+any git server. The `errand` program can already [check one](docs/manifest.md#check-a-manifest) and
+[run its jobs with Docker](docs/manifest.md#run-the-jobs).
 
 ## Install
 

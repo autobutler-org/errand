@@ -1,0 +1,7 @@
+when: [push: [main, "release-*"]]
+
+jobs:
+  pushed:
+    image: ubuntu:26.04
+    steps:
+      - test "$ERRAND_EVENT $ERRAND_TARGET" = 'push release-1'

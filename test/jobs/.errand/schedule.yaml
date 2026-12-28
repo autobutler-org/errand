@@ -1,0 +1,7 @@
+when: [schedule: "0 8 * * *"]
+
+jobs:
+  nightly:
+    image: ubuntu:26.04
+    steps:
+      - test "$ERRAND_EVENT $ERRAND_TARGET" = 'schedule main'
