@@ -583,8 +583,9 @@ install it, and Android's tools are gone. The restore tests have databases of th
 
 2026-12-28, 02:15 to 02:43. Two changes that affect different figures. The jobs no longer use GitHub's cache for Go's
 builds and modules, Flutter's packages, the output of Flutter's build hooks and the photo samples. They keep them in
-`/cache`, a directory on the machine's own disk that all jobs on it share
-([iac#183](https://github.com/autobutler-org/iac/pull/183)). And the four jobs that only decide or sum up run on
+`/cache`, a directory on the machine's own disk that all jobs on it share. That is the chart's
+[`cache` option](../README.md#node-local-cache), which is not released yet, so the cluster runs the chart from Errand's
+`main` ([iac#183](https://github.com/autobutler-org/iac/pull/183)). And the four jobs that only decide or sum up run on
 GitHub's runners. Runs [A](https://github.com/autobutler-org/quark/actions/runs/52208123416) and
 [B](https://github.com/autobutler-org/quark/actions/runs/52209968601). Every job passed in both. A started with empty
 directories, and B with what A had left in them.
