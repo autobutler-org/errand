@@ -5,14 +5,15 @@ checks. It shows how to split and tune those checks so they finish sooner and co
 GitHub's runners too.
 
 Every number comes from the [load tests](benchmarks.md) of [Quark](https://github.com/autobutler-org/quark), a Go server
-with a Flutter app. One full run is 17 jobs and over two hours of job time. Two runs of the same code have differed by
-20%, so measure a change twice before you believe a small gain.
+with a Flutter app. One full run is 17 jobs, and took over two hours of job time at the start. Two runs of the same code
+have differed by 20%, so measure a change twice before you believe a small gain.
 
 To move a pipeline, follow the [checklist](#checklist). The sections explain each step.
 
 | What changed | Before | After | Measured in |
 |---|---|---|---|
 | Caches on the machines' disks | 100 machine minutes a run | 81 with empty disks, 68 in the next run | [round 12] |
+| 25 Flutter test files in one compile | 30 min in the app's three jobs | 18 and 23 min | [round 13] |
 | Two jobs on each machine | 134 to 160 machine minutes a run | 105 to 114 | [round 7] |
 | Code generators in the image | 1,048 s over ten jobs when the cache missed | 6 to 9 s | [round 8] |
 | A copied test database, and cheaper coverage | 2,331 to 2,399 s of suite tests | 1,010 to 1,469 s | [round 10] |
@@ -43,21 +44,26 @@ Then find the limit of each long step:
 | The job ends with exit code 137, or loses its runner | memory | A higher limit, or fewer programs at once |
 | The CPUs are idle and a database is busy | the disk | [Keep the data in memory](#2-fix-the-tests-first) |
 | One test takes most of the step | that test | [Fix it](#2-fix-the-tests-first) |
+| The same job is much slower in one run than in the next | other customers on the same hardware | Read `st` in `top`, or the provider's CPU graph, and run it again |
 
 - **To see how many CPUs a command keeps busy**, put `time` in front of it and divide `user` plus `sys` by `real`.
   Services in containers are not counted. "Node CPU used" in the [README's queries](../README.md#telemetry) shows a
   whole machine.
 - **Look before you buy.** In [round 6] the CPUs were idle 38 to 82% of the time, and the longest backend job used about
   a third of its 8 CPUs. A larger machine would not have helped it.
+- **Shared CPUs have busy hours.** In the second run of [round 13] other customers took 9 to 16% of the CPU time of six
+  machines, and 11 of the 12 jobs on those were slower than in the first run. Machines with CPUs of their own cost 50%
+  more an hour at DigitalOcean, which is more than that run lost.
 
 ## 2. Fix the tests first
 
-A faster test saves time on every machine, on laptops too. Four fixes in Quark:
+A faster test saves time on every machine, on laptops too. Five fixes in Quark:
 
 | Problem | Fix | Effect |
 |---|---|---|
 | Every test ran 104 migrations in a new database | Migrate one database, and copy it for each test with `CREATE DATABASE ... TEMPLATE` | 876 to 520 s for the suite on GitHub's runners ([quark#5764]) |
 | `-covermode=atomic` counts with counters that all CPUs share | `-covermode=set` | 876 to 714 s for the same suite ([quark#5766]) |
+| `flutter test` compiled the whole app again for each of 987 test files | A script writes files that import about 25 test files each, and runs those | 1,732 to 817 s for the app's tests on GitHub's runners ([quark#5779]) |
 | PostgreSQL waited for the disk | `--tmpfs /var/lib/postgresql` | 13% less in the PostgreSQL tests, 6 to 24% in the race tests ([round 3]) |
 | The race detector slowed down a test that decodes a 200 megapixel picture on one goroutine | Skip that test under `-race`, and keep it in the other run | 430 to 266 s for the longest race job on GitHub's runners ([quark#5780]) |
 
@@ -328,6 +334,7 @@ start to finish, the cost and every failure, as in [benchmarks.md](benchmarks.md
 [quark#5766]: https://github.com/autobutler-org/quark/pull/5766
 [quark#5768]: https://github.com/autobutler-org/quark/issues/5768
 [quark#5776]: https://github.com/autobutler-org/quark/pull/5776
+[quark#5779]: https://github.com/autobutler-org/quark/pull/5779
 [quark#5780]: https://github.com/autobutler-org/quark/pull/5780
 [quark#5781]: https://github.com/autobutler-org/quark/issues/5781
 [round 0]: benchmarks.md#round-0-errand-before-any-tuning
@@ -343,3 +350,4 @@ start to finish, the cost and every failure, as in [benchmarks.md](benchmarks.md
 [round 10]: benchmarks.md#round-10-copied-test-databases-and-coverage-without-atomic-counters
 [round 11]: benchmarks.md#round-11-smaller-images-and-no-go-setup-in-the-frontend-jobs
 [round 12]: benchmarks.md#round-12-caches-on-the-machines-disks-and-small-jobs-on-githubs-runners
+[round 13]: benchmarks.md#round-13-25-flutter-test-files-in-one-compile
