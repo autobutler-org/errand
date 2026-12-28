@@ -34,7 +34,8 @@ Then run a job with `runs-on: errand-x64`.
 To start from a bare Linux machine, with no cloud account, follow [the k3s guide](docs/k3s.md). It
 also covers sizing and when to use Talos instead.
 
-[docs/benchmarks.md](docs/benchmarks.md) records load tests of a large pipeline, round by round.
+[docs/best-practices.md](docs/best-practices.md) shows how to split and tune a large pipeline. Its numbers come from
+[docs/benchmarks.md](docs/benchmarks.md), which records load tests round by round.
 
 Runners start a privileged Docker container, so **a job can take over its node**. Never let a pull
 request from a fork reach them: see [Security](#security) before the first job.
@@ -137,7 +138,8 @@ that the Docker daemon tries before Docker Hub. Any registry that can mirror Doc
 `/var/lib/errand/cache/<trust>/<owner>/<repository>`, so repositories and trust levels never share one.
 [`examples/cache.yaml`](examples/cache.yaml) has a label for pull requests and one for `main`.
 
-Use it for tools that keep a safe concurrent cache, since jobs on one node share it. For Go:
+Use it for tools that keep a safe concurrent cache, since jobs on one node share it. Dart's `pub` does not
+when a package comes from git, so run `flutter pub get` under `flock` there. For Go:
 
 ```yaml
 env:
@@ -225,6 +227,8 @@ which covers other pods, node metadata (`169.254.169.254`) and most Kubernetes A
   `networkPolicy.blockedCIDRs`.
 - Jobs that need a private address, such as a registry or GitHub Enterprise Server, need a rule in
   `networkPolicy.egress`. So does cluster DNS that is not labeled `k8s-app: kube-dns` in `kube-system`.
+- On DigitalOcean, that includes Spaces buckets in the machines' own region. DigitalOcean's DNS puts them on
+  the second-to-last address of the VPC, such as `10.100.255.254` in `10.100.0.0/16`.
 - It does not apply to runners with `hostNetwork: true`.
 
 ## Telemetry
