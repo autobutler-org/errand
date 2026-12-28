@@ -1,0 +1,7 @@
+# This passes only on a machine with /dev/kvm.
+jobs:
+  kvm:
+    image: ubuntu:26.04
+    access: [kvm]
+    steps:
+      - test -r /dev/kvm && test -w /dev/kvm

@@ -36,7 +36,7 @@ EXAMPLE_VALUES := $(wildcard examples/*.yaml)
 ARC_VERSION := $(shell awk '/^appVersion:/ {gsub(/"/, "", $$2); print $$2}' $(CHART)/Chart.yaml)
 UPSTREAM := bin/gha-runner-scale-set-$(ARC_VERSION)/gha-runner-scale-set
 
-.PHONY: help tools doctor deps lint template validate test unit build format generate golint gotest vuln binaries alerts report drift check e2e stale package push clean
+.PHONY: help tools doctor deps lint template validate test unit build format generate golint gotest jobs vuln binaries alerts report drift check e2e stale package push clean
 
 help: ## show this help
 	@grep -E '^[a-z0-9]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-10s %s\n", $$1, $$2}'
@@ -128,8 +128,10 @@ unit: ## test the job report, fork settings and canary scripts, and the manifest
 	python3 test/test_canary.py
 	python3 test/test_manifest.py
 
-build: ## build the errand program into bin/errand
+# errand run copies a Linux build of the program into its containers.
+build: ## build the errand program into bin/errand, with the Linux builds that errand run needs
 	$(GO_BUILD) -o bin/errand ./cmd/errand
+	for arch in amd64 arm64; do GOOS=linux GOARCH=$$arch $(GO_BUILD) -o bin/errand-linux-$$arch ./cmd/errand || exit 1; done
 
 format: ## format the Go files
 	go tool golangci-lint fmt
@@ -145,6 +147,10 @@ golint: ## check the format of the Go files and go.mod, and lint
 gotest: ## test the errand program, its schema and the examples in docs/manifest.md
 	go test ./...
 
+jobs: build ## run the example jobs in test/jobs with errand run (needs Docker)
+	@docker info >/dev/null 2>&1 || { echo "Docker does not answer: start it, then run 'make jobs' again"; exit 1; }
+	ERRAND_JOBS=1 go test -count=1 -v -timeout 15m ./test
+
 vuln: ## scan the Go code for known vulnerabilities (needs the network)
 	go tool govulncheck ./...
 
@@ -152,8 +158,11 @@ vuln: ## scan the Go code for known vulnerabilities (needs the network)
 binaries: ## build the errand program for Linux and macOS, with checksums, into dist/errand/
 	@mkdir -p dist/errand
 	for platform in $(PLATFORMS); do \
-	  GOOS=$${platform%-*} GOARCH=$${platform#*-} $(GO_BUILD) -o dist/$$platform/errand ./cmd/errand && \
-	  tar -C dist/$$platform -czf dist/errand/errand-$$platform.tar.gz errand || exit 1; \
+	  GOOS=$${platform%-*} GOARCH=$${platform#*-} $(GO_BUILD) -o dist/$$platform/errand ./cmd/errand || exit 1; \
+	done
+	for platform in $(PLATFORMS); do \
+	  for arch in amd64 arm64; do cp dist/linux-$$arch/errand dist/$$platform/errand-linux-$$arch || exit 1; done; \
+	  tar -C dist/$$platform -czf dist/errand/errand-$$platform.tar.gz errand errand-linux-amd64 errand-linux-arm64 || exit 1; \
 	done
 	cp docs/manifest.schema.json dist/errand/
 	cd dist/errand && shasum -a 256 errand-*.tar.gz manifest.schema.json > SHA256SUMS

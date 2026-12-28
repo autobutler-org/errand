@@ -1,0 +1,36 @@
+# Jobs that fail, each for another reason. Nothing starts this manifest by itself.
+defaults:
+  image: ubuntu:26.04
+  cpu: 0.5
+  memory: 256Mi
+
+jobs:
+  step:
+    steps:
+      - first: echo of the first step
+      - second: |
+          mkdir kept; echo x > kept/file
+          echo of the second step
+          exit 3
+      - third: echo of the third step
+    keep: [kept, missing]
+
+  after:
+    needs: [step]
+    steps: [echo never]
+
+  slow:
+    timeout: 2s
+    steps: [sleep 100]
+
+  greedy:
+    steps:
+      - fill: text=$(head -c 1G /dev/zero | tr "\\0" x)
+
+  service:
+    services:
+      broken:
+        image: ubuntu:26.04
+        env: { WHY: no reason }
+        ready: "false"
+    steps: [echo never]

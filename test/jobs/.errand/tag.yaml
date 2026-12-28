@@ -1,0 +1,7 @@
+when: [tag: "v*.*.*"]
+
+jobs:
+  tagged:
+    image: ubuntu:26.04
+    steps:
+      - test "$ERRAND_EVENT $ERRAND_TAG" = 'tag v1.2.3'

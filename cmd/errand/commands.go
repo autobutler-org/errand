@@ -1,15 +1,21 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 
+	"github.com/autobutler-org/errand"
+	"github.com/autobutler-org/errand/internal/job"
+	"github.com/autobutler-org/errand/internal/local"
 	"github.com/autobutler-org/errand/internal/manifest"
 )
 
@@ -23,11 +29,31 @@ type command struct {
 	name, args string
 	// summary is the line in the list of commands, and about the text in its help.
 	summary, about string
-	run            func(args []string, stdin io.Reader, stdout, stderr io.Writer) int
+	// flags adds the flags of the command. Most have none.
+	flags func(*flag.FlagSet)
+	run   func(args []string, stdin io.Reader, stdout, stderr io.Writer) int
 }
 
 func commands() []command {
+	var options local.Options
 	return []command{
+		{
+			name: "run", args: " [flags] [job ...]", flags: runFlags(&options),
+			summary: "Run the jobs of the manifests in .errand/ on this computer, with Docker.",
+			about: `Run the jobs that start for a change of the current branch, or the jobs you
+name with those they need. They get a copy of the working directory, with its
+uncommitted changes. The exit code is 1 if a job did not pass.
+
+  errand run                start every job for a change
+  errand run test           run one job
+  errand run race/2         run the copy of a parallel job whose number is 2
+  errand run backend/test   run the job of .errand/backend.yaml, if others have one too
+  errand run backend        run all jobs of .errand/backend.yaml`,
+			run: func(names []string, stdin io.Reader, stdout, stderr io.Writer) int {
+				options.Names, options.Stdin, options.Stdout = names, stdin, stdout
+				return run(options, stderr)
+			},
+		},
 		{
 			name: "check", args: " [file ...]", run: check,
 			summary: "Check the manifests in .errand/, or the files you name.",
@@ -39,7 +65,8 @@ and with what to write instead. The exit code is 1 if there are any.`,
 			name: "doctor", run: doctor,
 			summary: "Check that errand finds what it needs here, and how to fix it if not.",
 			about: `Look for .errand/ in the current directory and check each manifest in it. Each
-line starts with ok or failed. The exit code is 1 if anything failed.`,
+line starts with ok or failed. The exit code is 1 if anything failed. A problem
+with Docker is only a note, because errand run --here does without it.`,
 		},
 		{
 			name: "schema", summary: "Print the JSON Schema of a manifest, for editors.", run: schema,
@@ -52,6 +79,69 @@ says how to give it to an editor.`,
 			about: "Print the version of this binary. One that was not built for a release says dev.",
 		},
 	}
+}
+
+func runFlags(o *local.Options) func(*flag.FlagSet) {
+	return func(flags *flag.FlagSet) {
+		flags.StringVar(&o.Event, "event", "change", "act as this `event`: change, push, tag, schedule or hand")
+		flags.StringVar(&o.Branch, "branch", "", "the `branch` that a change goes into, or that was pushed")
+		flags.Func("env", "replace a value in the env of the jobs, as `NAME=VALUE`", func(pair string) error {
+			o.Env = append(o.Env, pair)
+			return nil
+		})
+		flags.BoolVar(&o.List, "list", false, "only show which jobs would run")
+		flags.BoolVar(&o.Shell, "shell", false, "open a shell in the job where it failed, with its services running")
+		flags.BoolVar(&o.Here, "here", false, "run the steps without Docker, with the tools that are installed")
+	}
+}
+
+// run reads the manifests and runs their jobs. Ctrl-C stops the jobs and removes
+// their containers.
+func run(options local.Options, stderr io.Writer) int {
+	files, problems := load()
+	if len(problems) > 0 {
+		fmt.Fprintln(stderr, strings.Join(problems, "\n"))
+		return 1
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	defer stop()
+	passed, err := local.Run(ctx, files, options)
+	var usage local.UsageError
+	switch {
+	case errors.As(err, &usage):
+		fmt.Fprintf(stderr, "errand run: %v\nRun 'errand run --help' for usage.\n", err)
+		return 2
+	case err != nil:
+		fmt.Fprintf(stderr, "errand: %v\n", err)
+		return 1
+	case !passed:
+		return 1
+	}
+	return 0
+}
+
+// load reads every manifest of the repository, or returns what is wrong with them.
+func load() (files []local.File, problems []string) {
+	paths, err := manifests()
+	if err != nil {
+		return nil, []string{"errand: " + err.Error()}
+	}
+	for _, path := range paths {
+		if found := checkFile(path, nil); len(found) > 0 {
+			problems = append(problems, found...)
+			continue
+		}
+		data, err := os.ReadFile(path)
+		var m errand.Manifest
+		if err == nil {
+			m, err = manifest.Load(data)
+		}
+		if err != nil {
+			problems = append(problems, fmt.Sprintf("%s: %v", path, err))
+		}
+		files = append(files, local.File{Path: path, Manifest: m})
+	}
+	return files, problems
 }
 
 func schema(_ []string, _ io.Reader, stdout, _ io.Writer) int {
@@ -100,6 +190,11 @@ func doctor(_ []string, _ io.Reader, stdout, stderr io.Writer) int {
 	}
 	for _, path := range paths {
 		report(path, checkFile(path, nil))
+	}
+	if err := local.CheckDocker(context.Background()); err != nil {
+		fmt.Fprintf(stdout, "note    docker\n        %s\n", strings.ReplaceAll(err.Error(), "\n", "\n        "))
+	} else {
+		fmt.Fprintln(stdout, "ok      docker")
 	}
 	if failed > 0 {
 		fmt.Fprintf(stderr, "errand: %d of %d checks failed; the lines above say how to fix them\n", failed, max(len(paths), 1))
@@ -170,6 +265,9 @@ func dispatch(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		fmt.Fprint(stdout, usage(table))
 		return 0
 	}
+	if args[0] == "job" { // not in the table, because only errand run starts it
+		return job.Command(args[1:], stdin, stdout, stderr)
+	}
 	i := slices.IndexFunc(table, func(c command) bool { return c.name == args[0] })
 	if i < 0 {
 		fmt.Fprintf(stderr, "errand: unknown command %q\nRun 'errand --help' for the commands.\n", args[0])
@@ -178,27 +276,49 @@ func dispatch(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	c := table[i]
 	flags := flag.NewFlagSet("errand "+c.name, flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
+	if c.flags != nil {
+		c.flags(flags)
+	}
+	// Flags may also come after an argument, as in errand run test --shell.
+	var rest []string
 	err := flags.Parse(args[1:])
+	for err == nil && flags.NArg() > 0 {
+		rest = append(rest, flags.Arg(0))
+		err = flags.Parse(flags.Args()[1:])
+	}
 	if errors.Is(err, flag.ErrHelp) {
-		fmt.Fprintf(stdout, "Usage:\n  errand %s%s\n\n%s\n", c.name, c.args, c.about)
+		fmt.Fprintf(stdout, "Usage:\n  errand %s%s\n\n%s\n%s", c.name, c.args, c.about, flagUsage(flags))
 		return 0
 	}
-	if err == nil && c.args == "" && flags.NArg() > 0 {
-		err = fmt.Errorf("unexpected argument %q", flags.Arg(0))
+	if err == nil && c.args == "" && len(rest) > 0 {
+		err = fmt.Errorf("unexpected argument %q", rest[0])
 	}
 	if err != nil {
 		fmt.Fprintf(stderr, "errand %s: %v\nRun 'errand %s --help' for usage.\n", c.name, err, c.name)
 		return 2
 	}
-	return c.run(flags.Args(), stdin, stdout, stderr)
+	return c.run(rest, stdin, stdout, stderr)
+}
+
+func flagUsage(flags *flag.FlagSet) string {
+	var b strings.Builder
+	flags.VisitAll(func(f *flag.Flag) {
+		if b.Len() == 0 {
+			b.WriteString("\nFlags:\n")
+		}
+		value, text := flag.UnquoteUsage(f)
+		fmt.Fprintf(&b, "  %-18s %s\n", strings.TrimSpace("--"+f.Name+" "+value), text)
+	})
+	return b.String()
 }
 
 func usage(table []command) string {
 	var b strings.Builder
-	b.WriteString(`errand checks the job manifests in a repository's .errand/ directory.
+	b.WriteString(`errand checks and runs the job manifests in a repository's .errand/ directory.
 
 To start, go to the root of a repository and run:
   errand check
+  errand run --list
 
 Usage:
   errand <command>

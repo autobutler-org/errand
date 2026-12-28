@@ -4,8 +4,9 @@ A manifest says which jobs to run for a commit, and when. It is a YAML file in t
 `.errand/` directory. A manifest is only data: it has no expressions and no conditions, and
 [a program can write one](#jobs-from-a-program).
 
-**Nothing runs a manifest yet**, but `errand check` can [check one](#check-a-manifest). The rest of this page
-is the plan for the program ([#41](https://github.com/autobutler-org/errand/issues/41)). To run GitHub Actions jobs today, see the
+`errand run` runs its jobs [on a laptop](#run-the-jobs), with Docker and without a server. **Nothing runs a
+manifest on a cluster yet.** What this page says about the cluster is the plan
+([#41](https://github.com/autobutler-org/errand/issues/41)). To run GitHub Actions jobs there today, see the
 [README](../README.md).
 
 ```yaml
@@ -20,6 +21,7 @@ jobs:
 ```
 
 - [Check a manifest](#check-a-manifest)
+- [Run the jobs](#run-the-jobs)
 - [Keys](#keys)
 - [Events](#events)
 - [What a job finds](#what-a-job-finds)
@@ -63,6 +65,35 @@ the keys, explains them and marks mistakes:
 
 Until a release after 0.3.0 is out, save the output of `errand schema` in a file and name that file instead.
 
+## Run the jobs
+
+`errand run` needs git and Docker, and no login. Commit at least once, and run it at the root of the repository:
+
+```sh
+errand run --list           # which jobs would run?
+errand run                  # run them, side by side as far as this computer allows
+errand run test             # run one job, after the jobs it needs
+errand run test/2           # run one copy of a parallel job
+errand run test --shell     # open a shell in the job where it fails, with its services running
+errand run test --here      # run the steps without Docker, with the tools that are installed
+```
+
+A job name that two manifests have needs the manifest's name in front, as in `backend/test`. `errand run backend`
+runs all jobs of `.errand/backend.yaml`.
+
+- **The jobs get a copy** of the working directory, with [its uncommitted changes](#what-a-job-finds). They
+  cannot change the original.
+- **When a step fails**, the exit code is 1. The output ends with the last lines of that step and the command
+  that runs the job again.
+- **The logs, the `keep` files and `result.json`** of the last 10 runs are in `~/Library/Caches/errand` on a
+  Mac and in `~/.cache/errand` on Linux. The caches are there too. `ERRAND_CACHE` names another directory.
+- **The first run takes longer.** It builds Errand's base image and the [tools](#versions-of-tools), and Docker
+  keeps them.
+- **`--event` and `--branch`** choose [what to act as](#what-starts-a-run).
+- If errand was killed and could not clean up, `docker ps --filter label=errand` shows the containers it left.
+
+[test/jobs](../test/jobs) has small examples of every key.
+
 ## Keys
 
 Every `.yaml` file directly in `.errand/` is one manifest, and each manifest gives the commit one result,
@@ -84,17 +115,17 @@ An unknown key is an error.
 | Key | Default | On the cluster | On a laptop |
 |---|---|---|---|
 | `image` | Errand's base image | The container image that the job runs in. It needs no changes for Errand. The base image is Ubuntu with bash, git, make, curl, jq, openssl, Python 3 and a C compiler. | The same image, in Docker. |
-| `tools` | none | Tools to add to the image, as `name@version`, from [Errand's tool images](https://github.com/autobutler-org/errand/issues/28). They come first on `PATH`. [Without a version](#versions-of-tools), it comes from the repository. | The same tool images. With `--here`, the tools that are installed. |
+| `tools` | none | Tools to add to the image, as `name@version`, from [Errand's tool images](https://github.com/autobutler-org/errand/issues/28). They come first on `PATH`. [Without a version](#versions-of-tools), it comes from the repository. | The [tools that `errand run` knows](#versions-of-tools). With `--here`, the tools that are installed. |
 | `arch` | `amd64` | The CPU type of the machine: `amd64` or `arm64`. | Without the key, the laptop's own CPU type. With it, Docker emulates the other type, which is slow. |
-| `cpu` | set by the chart | The cores a job is sure to get, such as `3.5`. It may use more while the machine is idle. | Decides how many jobs run side by side. A job that asks for more than the laptop has runs alone, after a warning. |
-| `memory` | set by the chart | The job's limit in `Mi` or `Gi`, such as `7Gi`. A job that goes over it is stopped and fails. | The same limit, or what Docker has if that is less, after a warning. |
+| `cpu` | set by the chart | The cores a job is sure to get, such as `3.5`. It may use more while the machine is idle. | Decides how many jobs run side by side, together with `memory`. The default is 2. A job that asks for more than the laptop has runs alone, after a warning. |
+| `memory` | set by the chart | The job's limit in `Mi` or `Gi`, such as `7Gi`. A job that goes over it is stopped and fails. | The same limit, or what Docker has if that is less, after a warning. Without the key there is no limit. |
 | `needs` | `[]` | Jobs of this run that have to pass first. Their `keep` files are in place when the job starts, and two that kept the same path are an error. If one of them fails, the job does not run. | The same. `errand run` with one job's name runs the jobs it needs too. |
 | `parallel` | `1` | Starts this many copies of the job. Each finds its number in `$ERRAND_INDEX`, counted from 0, and the number of copies in `$ERRAND_TOTAL`. | The same, as many at a time as fit. `errand run race/2` runs the copy whose index is 2. |
 | `services` | `{}` | Containers that run beside the job, by name. See [services](#services). | The same, in Docker. |
 | `access` | `[]` | `docker` gives the job a Docker daemon of its own, and `kvm` gives it `/dev/kvm`. The server decides who gets them. A job that is refused fails before its first step, and says so. | See [access](#access). |
 | `cache` | `[]` | Directories to bring back next time. See [caches](#caches). | The same, from a directory on the laptop. |
 | `keep` | `[]` | Files to collect when the job ends, passed or failed. A pattern that matches nothing gives a warning. | Copied to a directory that `errand run` prints. |
-| `inputs` | every file | The only files the job gets. If none of them changed since it last passed, it is skipped. See [inputs](#inputs). | The same. `--all` turns skipping off. |
+| `inputs` | every file | The only files the job gets. If none of them changed since it last passed, it is skipped. See [inputs](#inputs). | The job gets the same files. It is never skipped yet ([#56](https://github.com/autobutler-org/errand/issues/56)). |
 | `env` | `{}` | Environment variables for the steps. The values are plain text: `$NAME` in a value is not replaced, and a number needs quotes. | The same. |
 | `timeout` | `1h` | How long the steps may take together, such as `25m` or `1h30m`. After that the job is stopped and fails. | The same. |
 | `steps` | required | The commands, in order. See [steps](#steps). | The same. |
@@ -133,6 +164,11 @@ A tool without a version takes it from the commit, even if the job's `inputs` le
 
 Any other tool needs a version, and so does one whose file is missing.
 
+The tool images are [not published yet](https://github.com/autobutler-org/errand/issues/28). Until then,
+`errand run` makes them on the laptop, from each project's own downloads. It knows `flutter`, `go`,
+`golangci-lint`, `goreleaser`, `govulncheck`, `java`, `node`, `postgres-client`, `sqlc` and `swag`. For any other
+tool, use an `image` that has it.
+
 ### Services
 
 | Key | Default | What it does |
@@ -145,6 +181,9 @@ A service's name follows the rules of a job's name. The job reaches a service at
 so two services of one job cannot use the same port. A service that is not ready within 2 minutes fails
 the job, and the log shows the service's own output.
 
+While PostgreSQL's image sets up its database, the server already answers on its socket, and then it starts
+again. So let `ready` ask over the network, with `pg_isready -h 127.0.0.1`.
+
 ### Access
 
 - **On the cluster**, the server's settings say which repositories and changes may ask for `docker` or
@@ -153,7 +192,8 @@ the job, and the log shows the service's own output.
   such a manifest from someone you do not trust.
 - **`kvm` needs a Linux machine that has `/dev/kvm`.** On a Mac the job fails before its first step, and
   the message says why.
-- The daemon sees the repository at the same path as the job, so `docker run -v "$PWD:/src"` works.
+- The daemon sees the repository at the same path as the job, so `docker run -v "$PWD:/src"` works. Ports that
+  a container publishes are at `127.0.0.1`. The `docker` command is on `PATH`, without Compose and Buildx.
 
 ### Caches
 
@@ -162,7 +202,10 @@ the job, and the log shows the service's own output.
   something, otherwise for the target branch. Each copy of a `parallel` job has a cache of its own.
 - A change can read the target branch's caches and never writes them.
 - A missing or broken cache makes a job slower and never makes it fail.
-- **On a laptop** the caches are in a local directory, and never come from the cluster.
+- A job that failed saves its caches too, unless it was stopped, such as when its time ran out.
+- **On a laptop** the caches are in a local directory, and never come from the cluster. A job starts with what it
+  saved last on any branch. With `--here`, only the directories inside the repository are copied, because the
+  others are the person's own.
 
 ### Inputs
 
@@ -203,8 +246,9 @@ On each git server they mean:
 A change from outside the repository waits until someone approves it. A mailed patch is always one.
 
 **On a laptop**, `errand run` acts as a change of the current branch to the default branch. `--event` chooses
-another event, and `--event tag` needs a tag on the current commit. A laptop runs nothing by itself, so a
-`schedule` only says what `--event schedule` runs.
+another event, and `--event tag` needs a tag on the current commit. `--branch` is the branch that the change goes
+into or that was pushed. A laptop runs nothing by itself, so a `schedule` only says what `--event schedule` runs.
+A job whose manifest does not start for the event is refused, also by name.
 
 ## What a job finds
 
@@ -231,8 +275,10 @@ another event, and `--event tag` needs a tag on the current commit. A laptop run
 - The code is a copy of the working directory, with uncommitted changes and with new files that git does not
   ignore. The copy commits them first, so `git diff` starts empty there too. The original stays untouched.
 - The code is not merged into the target branch. `origin/$ERRAND_TARGET` is as new as the last `git fetch`.
+- The CPU type is the laptop's own, unless the job has `arch`.
 - There is no identity from Errand. Commands such as `fob run` use the person's own login.
-- `--here` runs the steps without Docker. It ignores `image`, `services`, `memory` and `access`, and lists what it ignored.
+- `--here` runs the steps without Docker. It ignores `image`, `services`, `memory`, `access`, another CPU type
+  and the versions of tools, and lists what it ignored. The steps see the person's own environment and files.
 
 ## Quark's test.yml
 
@@ -285,7 +331,7 @@ defaults:                     # every job below starts with these and can replac
         POSTGRES_PASSWORD: quark
         POSTGRES_DB: quark
         POSTGRES_INITDB_ARGS: -c max_locks_per_transaction=512
-      ready: pg_isready -U quark -d quark
+      ready: pg_isready -h 127.0.0.1 -U quark -d quark
   env:
     QUARK_DATABASE_URL: postgres://quark:quark@127.0.0.1:5432/quark?sslmode=disable
 
@@ -653,7 +699,8 @@ by test. It prints:
 - A job that added jobs is skipped next time only if those jobs passed too.
 - `errand wait race-1` waits for a job and fails if it failed, so a program can decide what comes next. The
   waiting job keeps its machine meanwhile.
-- It works the same with `errand run` on a laptop.
+- It will work the same with `errand run` on a laptop. Neither `errand add` nor `errand wait` exists yet
+  ([#45](https://github.com/autobutler-org/errand/issues/45)).
 
 ## Other ways to start a workflow
 
@@ -697,7 +744,7 @@ jobs:
           POSTGRES_PASSWORD: quark
           POSTGRES_DB: quark
           POSTGRES_INITDB_ARGS: -c max_locks_per_transaction=512
-        ready: pg_isready -U quark -d quark
+        ready: pg_isready -h 127.0.0.1 -U quark -d quark
     env:
       QUARK_DATABASE_URL: postgres://quark:quark@127.0.0.1:5432/quark?sslmode=disable
       VIDEO_PERF_BASELINE_ENFORCE: "1"
@@ -749,7 +796,7 @@ The jobs of a release that need macOS or Windows stay on GitHub. A workflow ther
 ### By hand, with inputs
 
 Every manifest can be started by hand: `errand submit video-perf-arm` on the cluster, and
-`errand run --event hand` on a laptop. `when` does not list it.
+`errand run --event hand video-perf-arm` on a laptop. `when` does not list it.
 
 An input is a variable in `env`, and its value there is the default. `--env` replaces it:
 
@@ -757,7 +804,7 @@ An input is a variable in `env`, and its value there is the default. `--env` rep
 errand submit video-perf-arm --env VIDEO_PERF_BASELINE_ENFORCE=0
 ```
 
-`--env` accepts only names that the manifest's `env` has, so a misspelled one is an error. The job checks the
+It works the same with `errand run`. `--env` accepts only names that the manifest's `env` has, so a misspelled one is an error. The job checks the
 value itself, because there are no types or lists of choices.
 
 ### A workflow that calls another
