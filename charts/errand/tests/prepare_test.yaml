@@ -1,0 +1,76 @@
+suite: preparing nodes
+templates:
+  - templates/runners.yaml
+set:
+  github: { configUrl: https://github.com/my-org, secret: github-app, runnerGroup: errand }
+  defaults.maxRunners: 2
+  defaults.image: example.com/runner:1
+  defaults.dindImage: example.com/dind:1
+  telemetry.enabled: false
+tests:
+  - it: starts nothing on the nodes unless a runner asks for it
+    set:
+      runners: [{ label: x64 }]
+    asserts:
+      - containsDocument: { apiVersion: apps/v1, kind: DaemonSet, any: true }
+        not: true
+
+  - it: pulls a runner's images and runs its init containers on a node that is still closed
+    set:
+      runners:
+        - label: x64
+          arch: amd64
+          prepare: true
+          cache: { repository: My-Org/App, trust: untrusted }
+          container: { imagePullPolicy: IfNotPresent }
+          pod:
+            nodeSelector: { pool: ci }
+            imagePullSecrets: [{ name: registry }]
+            initContainers:
+              - { name: fill, image: example.com/fill:1, volumeMounts: [{ name: errand-cache, mountPath: /cache }] }
+    documentSelector: { path: kind, value: DaemonSet }
+    asserts:
+      - equal: { path: metadata.name, value: errand-prepare-x64 }
+      - equal:
+          path: spec.template.spec
+          value:
+            automountServiceAccountToken: false
+            hostNetwork: true
+            terminationGracePeriodSeconds: 1
+            nodeSelector: { kubernetes.io/arch: amd64, pool: ci }
+            tolerations: [{ operator: Exists }]
+            imagePullSecrets: [{ name: registry }]
+            volumes:
+              - name: errand-cache
+                hostPath: { path: /var/lib/errand/cache/untrusted/my-org/app, type: DirectoryOrCreate }
+            initContainers:
+              - name: init-errand-cache
+                image: example.com/runner:1
+                command: [chmod, "0777", /cache]
+                securityContext: { runAsUser: 0, runAsNonRoot: false }
+                volumeMounts: [{ name: errand-cache, mountPath: /cache }]
+              - { name: fill, image: example.com/fill:1, volumeMounts: [{ name: errand-cache, mountPath: /cache }] }
+            containers:
+              - name: runner
+                image: example.com/runner:1
+                imagePullPolicy: IfNotPresent
+                command: [sleep, infinity]
+                resources: { requests: { cpu: 10m, memory: 16Mi } }
+              - name: dind
+                image: example.com/dind:1
+                command: [sleep, infinity]
+                resources: { requests: { cpu: 10m, memory: 16Mi } }
+
+  - it: leaves Docker's image out for a runner without Docker
+    set:
+      runners: [{ label: x64, prepare: true, containerMode: "", pod: { nodeSelector: { pool: ci } } }]
+    documentSelector: { path: kind, value: DaemonSet }
+    asserts:
+      - lengthEqual: { path: spec.template.spec.containers, count: 1 }
+
+  - it: refuses to pull the images on every node
+    set:
+      runners: [{ label: x64, arch: amd64, prepare: true }]
+    asserts:
+      - failedTemplate:
+          errorPattern: "runner x64: prepare needs a pod.nodeSelector"
