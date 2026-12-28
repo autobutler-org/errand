@@ -5,6 +5,9 @@ GitHub's [Actions Runner Controller](https://github.com/actions/actions-runner-c
 (chart 0.15.1). You list runner labels, images and sizes; the chart installs the ARC
 controller and one runner scale set per label.
 
+A [manifest of our own](docs/manifest.md), for jobs that also run on a laptop and for any git server, is
+planned. Nothing runs it yet.
+
 ## Install
 
 You need a Kubernetes cluster, a GitHub App with **Self-hosted runners: read and write** on the
