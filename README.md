@@ -52,6 +52,7 @@ defaults:                          # every runner starts from these
   minRunners: 0
   # image and dindImage default to pinned versions of GitHub's runner and Docker
   dockerHubMirror: ""              # optional, see Caches
+  prepare: false                   # get new nodes ready before their first job, see Caches
   containerMode: dind              # or "" for jobs that need no Docker
   pod:                             # raw runner pod spec
     tolerations:
@@ -113,7 +114,7 @@ job then downloads and compiles everything again.
 ```
 
 These caches live in GitHub's cache service, which already keeps what a pull request saves away from
-`main`. errand does not replace or intercept that service. The two options below are off by default.
+`main`. errand does not replace or intercept that service. The three options below are off by default.
 
 ### Docker Hub mirror
 
@@ -166,6 +167,19 @@ cluster, so check those yourself.
 Each label's cache is meant for one repository, but only the runner group's repository list keeps
 others from using the label. Nothing deletes old files: watch the node's disk, and clear the directory
 when no job is running.
+
+### Prepare new nodes
+
+A new node starts to pull a runner's images when its first job arrives, and its cache is empty. With
+`prepare: true`, the chart runs a DaemonSet named `errand-prepare-<label>` on that runner's nodes. It
+tolerates every taint and uses the node's own network, so it starts while the node is still closed to
+jobs. On DigitalOcean, the first job on new nodes started after 119 seconds, and after 171 without it.
+
+- It pulls the runner's image and Docker's.
+- It runs the `initContainers` in the runner's `pod`, for example one that fills `/cache` from a bucket.
+  Each job runs them too. Let them take a lock and do nothing when the files are there.
+- It needs a `pod.nodeSelector`, or its images would go to every node of the cluster.
+- It then sleeps and asks for 10m of CPU and 16 MiB for each image.
 
 ## Security
 

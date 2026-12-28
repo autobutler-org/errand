@@ -5,7 +5,7 @@ index only. Takes runner (the raw entry), merged (with defaults), label and seen
 */}}
 {{- define "errand.validateRunner" -}}
 {{- $label := .label }}
-{{- $known := list "label" "arch" "image" "dindImage" "resources" "minRunners" "maxRunners" "containerMode" "dockerHubMirror" "runnerGroup" "cache" "pod" "container" "listener" }}
+{{- $known := list "label" "arch" "image" "dindImage" "resources" "minRunners" "maxRunners" "containerMode" "dockerHubMirror" "runnerGroup" "cache" "prepare" "pod" "container" "listener" }}
 {{- range $key := keys .runner | sortAlpha }}
 {{- if not (has $key $known) }}
 {{- fail (printf "runner %s: unknown key %s. Use one of: %s" $label $key (join ", " $known)) }}
@@ -25,6 +25,9 @@ index only. Takes runner (the raw entry), merged (with defaults), label and seen
 {{- end }}
 {{- if gt (int .merged.minRunners) (int .merged.maxRunners) }}
 {{- fail (printf "runner %s: minRunners %v is above maxRunners %v; lower one or raise the other" $label .merged.minRunners .merged.maxRunners) }}
+{{- end }}
+{{- if and .merged.prepare (empty (default dict .merged.pod).nodeSelector) }}
+{{- fail (printf "runner %s: prepare needs a pod.nodeSelector, or its images go to every node of the cluster" $label) }}
 {{- end }}
 {{- $limits := default dict .merged.resources.limits }}
 {{- range $name, $request := default dict .merged.resources.requests }}

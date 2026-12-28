@@ -78,4 +78,33 @@ and that is also its runs-on label.
 {{- $set = regexReplaceAll "(?m)^( *)- --group=\\$\\(DOCKER_GROUP_GID\\)$" $set (printf "${0}\n${1}- --registry-mirror=%s" .) }}
 {{- end }}
 {{ $set }}
+{{- if $r.prepare }}
+{{- /* A pod on the node's own network starts before the node has one for pods, and before it is open to jobs. */}}
+{{- $labels := dict "app.kubernetes.io/name" (printf "errand-prepare-%s" $label) "app.kubernetes.io/instance" $.Release.Name }}
+{{- $idle := dict "command" (list "sleep" "infinity") "resources" (dict "requests" (dict "cpu" "10m" "memory" "16Mi")) }}
+{{- $images := list (merge (dict "name" "runner") (pick $container "image" "imagePullPolicy") $idle) }}
+{{- if $r.containerMode }}
+{{- $images = append $images (merge (dict "name" "dind" "image" $r.dindImage) $idle) }}
+{{- end }}
+{{- $prepare := merge (dict
+  "automountServiceAccountToken" false
+  "hostNetwork" true
+  "terminationGracePeriodSeconds" 1
+  "tolerations" (list (dict "operator" "Exists"))
+  "containers" $images) (pick $spec "nodeSelector" "serviceAccountName" "imagePullSecrets" "securityContext" "volumes" "initContainers") }}
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: errand-prepare-{{ $label }}
+  labels: {{- toYaml $labels | nindent 4 }}
+spec:
+  selector:
+    matchLabels: {{- toYaml $labels | nindent 6 }}
+  updateStrategy: { rollingUpdate: { maxUnavailable: 100% } }
+  template:
+    metadata:
+      labels: {{- toYaml $labels | nindent 8 }}
+    spec: {{- toYaml $prepare | nindent 6 }}
+{{- end }}
 {{- end }}

@@ -76,6 +76,9 @@
           "description": "Docker Hub mirror URL; empty means none",
           "type": "string",
           "pattern": "^(https?://[A-Za-z0-9.:_~%/\\[\\]-]+)?$"
+        },
+        "prepare": {
+          "type": "boolean"
         }
       }
     },
@@ -144,6 +147,9 @@
           },
           "runnerGroup": {
             "type": "string"
+          },
+          "prepare": {
+            "type": "boolean"
           },
           "cache": {
             "type": "object",

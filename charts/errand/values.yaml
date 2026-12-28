@@ -33,6 +33,9 @@ defaults:
   # https://mirror.example.com. Empty pulls from Docker Hub directly. A mirror on
   # a private address also needs a rule in networkPolicy.egress.
   dockerHubMirror: ""
+  # Pull this runner's images, and run the initContainers in its pod, on each of its
+  # nodes as soon as the node joins. Needs a pod.nodeSelector. See the README.
+  prepare: false
   # Set on the pod, not the runner container, so the runner and the dind
   # sidecar share it and the scheduler counts both. Requests default to limits.
   resources:
