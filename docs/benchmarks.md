@@ -1110,9 +1110,9 @@ as in round 22. Runs [A](https://github.com/autobutler-org/quark/actions/runs/52
 ## Round 24: tests that wait run two at a time
 
 07:29 to 07:41. `test-multiinstance` starts several copies of Quark on one database and mostly waits, for example until
-a stopped copy's work is free again. It took 204 to 206 s in every run, on any machine. Its tests now run two at a
-time, each with a database of its own ([quark#5815](https://github.com/autobutler-org/quark/issues/5815)). The rest is
-as in round 23. Runs [A](https://github.com/autobutler-org/quark/actions/runs/52248267555) and
+a stopped copy's work is free again. It took 203 to 210 s in all six runs of rounds 21 to 23. Its tests now run two at
+a time, each with a database of its own ([quark#5815](https://github.com/autobutler-org/quark/issues/5815)). The rest
+is as in round 23. Runs [A](https://github.com/autobutler-org/quark/actions/runs/52248267555) and
 [B](https://github.com/autobutler-org/quark/actions/runs/52249207654). All jobs passed.
 
 | Whole run | Round 23 A | Round 23 B | A | B |
