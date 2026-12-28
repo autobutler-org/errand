@@ -104,20 +104,22 @@ template: deps ## render the chart with the CI values to stdout
 
 # ARC's CRDs come from the pinned catalog commit, so they are validated, not
 # skipped. A kind with no schema anywhere fails rather than slipping through.
+# One kubeconform with one worker downloads each schema once. GitHub refuses some
+# of the downloads when there are many.
 validate: deps $(KUBECONFORM) ## validate rendered manifests with kubeconform
-	for values in $(CI_VALUES) $(EXAMPLE_VALUES); do \
-	  $(HELM) template errand $(CHART) -f $$values | $(KUBECONFORM) -strict -summary \
+	for values in $(CI_VALUES) $(EXAMPLE_VALUES); do $(HELM) template errand $(CHART) -f $$values; done \
+	  | $(KUBECONFORM) -strict -summary -n 1 \
 	    -schema-location default \
-	    -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/$(CRDS_CATALOG_REF)/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json'; \
-	done
+	    -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/$(CRDS_CATALOG_REF)/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json'
 
 test: deps $(HELM_UNITTEST) ## run the helm-unittest suites in charts/errand/tests
 	$(HELM) unittest $(CHART)
 
-unit: ## test the job report, fork settings and canary scripts
+unit: ## test the job report, fork settings and canary scripts, and the manifest page
 	python3 test/test_report.py
 	python3 test/test_forks.py
 	python3 test/test_canary.py
+	python3 test/test_manifest.py
 
 # promtool comes from the Prometheus image that make e2e runs. Needs Docker, so
 # it is part of e2e and not of check.
@@ -134,9 +136,10 @@ $(UPSTREAM)/Chart.yaml: | $(HELM)
 
 # Renders the CI runner through upstream gha-runner-scale-set and through this
 # chart, then diffs them. The Source comments and values-hash (a hash of each
-# side's own values) are dropped, and diff -B ignores the blank lines that
-# --show-only adds. Any other line is drift to look at.
-DRIFT_RENDER = $(HELM) template errand $(1) -n ci-runners -f $(2) | sed -e '/^\# Source: /d' -e '/actions.github.com\/values-hash: /d'
+# side's own values) are dropped, and so is the command that starts Docker with
+# files/dockerd.sh. diff -B ignores the blank lines that --show-only adds. Any
+# other line is drift to look at.
+DRIFT_RENDER = $(HELM) template errand $(1) -n ci-runners -f $(2) | sed -e '/^\# Source: /d' -e '/actions.github.com\/values-hash: /d' -e '/command: \["sh","-c",/d'
 drift: deps $(UPSTREAM)/Chart.yaml ## diff one runner against upstream gha-runner-scale-set
 	diff -uB <($(call DRIFT_RENDER,$(UPSTREAM),drift/upstream-values.yaml)) \
 	  <($(call DRIFT_RENDER,$(CHART) --show-only templates/runners.yaml --set telemetry.enabled=false --set defaults.dindImage=docker:dind,$(CI_VALUES)))
@@ -144,8 +147,9 @@ drift: deps $(UPSTREAM)/Chart.yaml ## diff one runner against upstream gha-runne
 
 check: lint validate test unit drift ## lint, validate, test and diff against upstream (what CI runs)
 
-e2e: alerts deps ## install on a throwaway kind cluster and run every query and alert test
+e2e: alerts deps ## on throwaway kind clusters, run every query and alert test and a job's Docker
 	HELM="$(CURDIR)/$(HELM)" test/telemetry.bash
+	HELM="$(CURDIR)/$(HELM)" test/docker.bash
 
 stale: ## fail when the newest chart release ships a runner more than 30 days behind
 	scripts/check-runner-age.bash

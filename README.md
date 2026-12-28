@@ -5,6 +5,9 @@ GitHub's [Actions Runner Controller](https://github.com/actions/actions-runner-c
 (chart 0.15.1). You list runner labels, images and sizes; the chart installs the ARC
 controller and one runner scale set per label.
 
+A [manifest of our own](docs/manifest.md), for jobs that also run on a laptop and for any git server, is
+planned. Nothing runs it yet.
+
 ## Install
 
 You need a Kubernetes cluster, a GitHub App with **Self-hosted runners: read and write** on the
@@ -51,10 +54,11 @@ github:
 
 defaults:                          # every runner starts from these
   resources:
-    limits: { cpu: 3500m, memory: 10Gi }   # on the pod; requests default to limits
+    limits: { cpu: 3500m, memory: 10Gi }   # on the pod, see below; requests default to limits
   minRunners: 0
   # image and dindImage default to pinned versions of GitHub's runner and Docker
   dockerHubMirror: ""              # optional, see Caches
+  prepare: false                   # get new nodes ready before their first job, see Caches
   containerMode: dind              # or "" for jobs that need no Docker
   pod:                             # raw runner pod spec
     tolerations:
@@ -92,6 +96,9 @@ Everything the chart renders is named `errand-...`. Each runner's scale set, and
 it and rejects a label that already has it. The controller is `errand-controller` whatever
 the release is called (`fullnameOverride` in the controller values).
 
+`resources` hold for the whole pod: the job's steps, its Docker daemon, and every container the job
+starts, such as a database in `services`. This needs nodes with cgroup v2.
+
 Each runner is `defaults` deep-merged with its entry: maps merge key by key, lists and
 scalars replace. The scale-set templates are copied from upstream `gha-runner-scale-set`
 into `charts/errand/templates/_gha-rs-*.tpl`, and the controller's service account name
@@ -113,7 +120,7 @@ job then downloads and compiles everything again.
 ```
 
 These caches live in GitHub's cache service, which already keeps what a pull request saves away from
-`main`. errand does not replace or intercept that service. The two options below are off by default.
+`main`. errand does not replace or intercept that service. The three options below are off by default.
 
 ### Docker Hub mirror
 
@@ -167,6 +174,20 @@ cluster, so check those yourself.
 Each label's cache is meant for one repository, but only the runner group's repository list keeps
 others from using the label. Nothing deletes old files: watch the node's disk, and clear the directory
 when no job is running.
+
+### Prepare new nodes
+
+A new node starts to pull a runner's images when its first job arrives, and its cache is empty. With
+`prepare: true`, the chart runs a DaemonSet named `errand-prepare-<label>` on that runner's nodes. It
+tolerates every taint and uses the node's own network, so it starts while the node is still closed to
+jobs. On DigitalOcean, the first job on new nodes started after 108 and 117 seconds, and after 171
+without it.
+
+- It pulls the runner's image and Docker's.
+- It runs the `initContainers` in the runner's `pod`, for example one that fills `/cache` from a bucket.
+  Each job runs them too. Let them take a lock and do nothing when the files are there.
+- It needs a `pod.nodeSelector`, or its images would go to every node of the cluster.
+- It then sleeps and asks for 10m of CPU and 16 MiB for each image.
 
 ## Security
 

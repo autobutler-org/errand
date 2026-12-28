@@ -13,6 +13,7 @@ runners:
   # Pull requests. They can fill this cache with anything, so main never reads it.
   - label: app
     cache: { repository: my-org/app, trust: untrusted }
+    prepare: true                        # pull its images while a new node is still closed to jobs
     pod:
       nodeSelector: { errand.autobutler.org/trust: untrusted }
   # main only: its own runner group, limited to workflows pinned to main, and its own nodes.
