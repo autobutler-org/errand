@@ -15,6 +15,7 @@ To move a pipeline, follow the [checklist](#checklist). The sections explain eac
 | Caches on the machines' disks | 100 machine minutes a run | 81 with empty disks, 68 in the next run | [round 12] |
 | 25 Flutter test files in one compile | 30 min in the app's three jobs | 18 and 23 min | [round 13] |
 | Two jobs on each machine | 134 to 160 machine minutes a run | 105 to 114 | [round 7] |
+| Three jobs on each machine | 50 and 60 machine minutes a run | 45 and 39 | [round 14] |
 | Code generators in the image | 1,048 s over ten jobs when the cache missed | 6 to 9 s | [round 8] |
 | A copied test database, and cheaper coverage | 2,331 to 2,399 s of suite tests | 1,010 to 1,469 s | [round 10] |
 | Images split by tool and matched to the job | 184 to 211 s to download | 19 to 23 s for backend jobs | [round 1] |
@@ -107,25 +108,30 @@ Shorten the setup before you add jobs. [Caches on the disks](#7-make-caches-hit)
 
 ## 5. Put small jobs on the same machine
 
-Quark's jobs had a machine each until [round 7]. Two jobs on a machine took about a quarter less machine time, on 10
-machines where there had been 15, and a run took about as long as before.
+Quark's jobs had a machine each until [round 7]. Two jobs on a machine took about a quarter less machine time, and three
+took another quarter less in [round 14]. A run took about as long each time, on seven machines where there had been 15.
 
-`requests` decide how many jobs fit on a machine. `limits` decide what a job may use while its neighbor is idle.
+`requests` decide how many jobs fit on a machine. `limits` decide what a job may use while its neighbors are idle.
 
 ```yaml
 runners:
   - label: x64-backend
     resources:
-      requests: { cpu: 3500m, memory: 5Gi }   # two of these fit on 8 CPUs and 16 GB
-      limits: { cpu: 8, memory: 7Gi }         # a job may use every CPU its neighbor leaves idle
+      requests: { cpu: 2400m, memory: 2800Mi }   # three of these fit on 8 CPUs and 16 GB
+      limits: { cpu: 8, memory: 7Gi }            # a job may use every CPU its neighbors leave idle
 ```
 
-- **Request half of the machine's CPUs**, less what the system's own pods need.
-- **Request the memory a job was measured to need.** Two jobs can take turns on a CPU, but not in memory. Quark's
-  frontend jobs request 7,500 MiB, so two of them never meet, and a backend job fits next to one.
+- **Start with two jobs on a machine, and add one while its CPUs are idle.** With two of Quark's jobs they were idle 28
+  to 67% of the time in [round 13].
+- **Request an equal share of the machine's CPUs**, less what the system's own pods need.
+- **Request the memory a job was measured to need.** Jobs can take turns on a CPU, but not in memory. Quark's frontend
+  jobs request 5,000 MiB, so at most two of them share a machine, with one backend job next to them. The most that a
+  machine used was 10.4 of 15.6 GiB ([round 14]).
 - **Two or three sizes are enough.** Quark uses one for backend jobs, one for frontend jobs, and one that takes a whole
   machine.
-- **Each job gets slower.** All jobs of a run together took 169 to 175 minutes, against 134 to 160 with a machine each.
+- **Watch the longest job.** All jobs added up took 134 to 160 minutes with a machine each, and 169 to 175 with two on a
+  machine ([round 7]). With three the sum stayed the same ([round 14]). Once the longest job gets slower, another job on
+  each machine still saves money, but the run takes longer.
 
 ## 6. Build small images that match the jobs
 
@@ -159,9 +165,10 @@ env:
 - **Run every test anyway.** Go keeps test results in `GOCACHE` too. It does not run a package's tests again if they
   passed on that machine and nothing it knows about has changed, and it does not know about the database. `-count=1`
   turns that off.
-- **A machine only has what its own jobs left there.** Two race jobs met a machine that had run one before, and their
-  slowest package started after 15 seconds. For two others it took 203 ([round 12]). A new machine starts with nothing,
-  so machines that stay busy gain the most.
+- **A machine only has what its own jobs left there.** Two suite jobs took 125 and 169 s on machines that had run one
+  before, and 302 and 338 s on a machine that had not ([round 14]).
+- **A new machine starts with nothing.** A run on seven new machines took 17.0 minutes, and the next two on the same
+  machines 9.4 and 10.6 ([round 14]). Machines that stay busy gain the most.
 - **Every job on a label can change what the next one reads.** Give jobs that build releases a label and machines of
   their own, as the [README](../README.md#node-local-cache) describes.
 
@@ -261,6 +268,7 @@ Moving to machines with more or slower CPUs finds tests that only passed by luck
 |---|---|---|
 | PostgreSQL ran out of lock space | 8 CPUs run twice as many test packages at once as 4 | Raise `max_locks_per_transaction` ([round 4]) |
 | Tests with short time limits | Slower cores, or a busy neighbor | Count the work the test does, and keep a time limit only to stop a hang ([round 0]) |
+| Tests that expect "just now", when 25 test files share a process | The file took the time when it was loaded, and its tests ran more than a minute later | Take the time inside each test ([quark#5797]) |
 | A test that counted leftovers in a shared database | Another package used the database at the same moment | Give the test a database of its own ([round 10]) |
 | A test that a name does not appear in random bytes | Now and then they spell it by chance | Use a name they cannot spell, such as one with letters that hex does not have ([round 8]) |
 | A limit on heap memory | A busy machine collects garbage later | Count the bytes that the code allocates ([round 8]) |
@@ -317,7 +325,7 @@ start to finish, the cost and every failure, as in [benchmarks.md](benchmarks.md
 - [ ] Build an image for each kind of job. The setup steps should take seconds and download nothing that is in it.
 - [ ] Keep caches on the machines' disks, and make sure that every test still runs. For what stays in GitHub's cache,
       read the usage, use one key for each kind of build, and save on `main` only.
-- [ ] Note the most memory and the CPUs that each job uses. Set `requests` so that two jobs share a machine.
+- [ ] Note the most memory and the CPUs that each job uses. Set `requests` so that two jobs share a machine, then three.
 - [ ] Split the job that ends last, until another one does.
 - [ ] Move jobs that only decide or sum up to a runner that is always ready.
 - [ ] Add path filters, cancel replaced runs, and require one job that sums up the others.
@@ -337,6 +345,7 @@ start to finish, the cost and every failure, as in [benchmarks.md](benchmarks.md
 [quark#5779]: https://github.com/autobutler-org/quark/pull/5779
 [quark#5780]: https://github.com/autobutler-org/quark/pull/5780
 [quark#5781]: https://github.com/autobutler-org/quark/issues/5781
+[quark#5797]: https://github.com/autobutler-org/quark/issues/5797
 [round 0]: benchmarks.md#round-0-errand-before-any-tuning
 [round 1]: benchmarks.md#round-1-split-images
 [round 2]: benchmarks.md#round-2-tools-where-the-setup-actions-look
@@ -351,3 +360,4 @@ start to finish, the cost and every failure, as in [benchmarks.md](benchmarks.md
 [round 11]: benchmarks.md#round-11-smaller-images-and-no-go-setup-in-the-frontend-jobs
 [round 12]: benchmarks.md#round-12-caches-on-the-machines-disks-and-small-jobs-on-githubs-runners
 [round 13]: benchmarks.md#round-13-25-flutter-test-files-in-one-compile
+[round 14]: benchmarks.md#round-14-three-jobs-on-one-machine
