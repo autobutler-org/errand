@@ -579,6 +579,63 @@ install it, and Android's tools are gone. The restore tests have databases of th
 - **A run costs more than its jobs.** The machines existed for 179 minutes during B, and 106 of those had a job. The rest
   is starting, and waiting ten minutes for more work.
 
+## Round 12: caches on the machines' disks, and small jobs on GitHub's runners
+
+2026-12-28, 02:15 to 02:43. Two changes that affect different figures. The jobs no longer use GitHub's cache for Go's
+builds and modules, Flutter's packages, the output of Flutter's build hooks and the photo samples. They keep them in
+`/cache`, a directory on the machine's own disk that all jobs on it share
+([iac#183](https://github.com/autobutler-org/iac/pull/183)). And the four jobs that only decide or sum up run on
+GitHub's runners. Runs [A](https://github.com/autobutler-org/quark/actions/runs/52208123416) and
+[B](https://github.com/autobutler-org/quark/actions/runs/52209968601). Every job passed in both. A started with empty
+directories, and B with what A had left in them.
+
+| Whole run | Round 11 A | Round 11 B | A | B | GitHub |
+|---|---|---|---|---|---|
+| Machines used | 9 | 9 | 9 | 9 | |
+| Machine time, a machine with two jobs counted once | 101 min | 100 min | 81 min | 68 min | 106 min |
+| Start to finish | 24.6 min | 18.6 min | 14.5 min | 12.2 min | 16.1 min |
+| Cost of that machine time | $0.28 | $0.28 | $0.23 | $0.19 | $1.27, private |
+| Setup, all jobs together | 25 min | 28 min | 13 min | 10 min | |
+| Tests, all jobs together | 136 min | 136 min | 120 min | 93 min | |
+
+| Whole job | Round 11 A | Round 11 B | A | B | GitHub |
+|---|---|---|---|---|---|
+| api-chaos | 109 s | 176 s | 121 s | 34 s | 68 s |
+| power-cut | 490 s | 439 s | 367 s | 243 s | 183 s |
+| test-backend-race 1/5 | 841 s | 702 s | 667 s | 493 s | 508 s |
+| test-backend-race 2/5 | 1,047 s | 889 s | 779 s | 685 s | 449 s |
+| test-backend-race 3/5 | 247 s | 527 s | 448 s | 466 s | 392 s |
+| test-backend-race 4/5 | 622 s | 529 s | 417 s | 465 s | 328 s |
+| test-backend-race 5/5 | 462 s | 451 s | 414 s | 290 s | 316 s |
+| test-backend-suite 1/3 | 705 s | 605 s | 468 s | 228 s |  |
+| test-backend-suite 2/3 | 629 s | 516 s | 400 s | 189 s |  |
+| test-backend-suite 3/3 | 578 s | 681 s | 446 s | 182 s |  |
+| test-multiinstance | 343 s | 445 s | 355 s | 208 s | 227 s |
+| test-frontend, app 1/3 | 832 s | 976 s | 745 s | 654 s | 614 s |
+| test-frontend, app 2/3 | 893 s | 652 s | 630 s | 565 s | 737 s |
+| test-frontend, app 3/3 | 954 s | 987 s | 811 s | 597 s | 715 s |
+| test-frontend, other packages | 301 s | 306 s | 211 s | 150 s | 274 s |
+| test-frontend, quark_widgets 1/2 | 386 s | 518 s | 415 s | 354 s | 382 s |
+| test-frontend, quark_widgets 2/2 | 230 s | 446 s | 278 s | 406 s | 376 s |
+
+- **These are the first runs that finished sooner than on GitHub's runners**, which take 16.1 minutes. Both ran as many
+  tests as round 11.
+- **Compiled code on the disk saves the most.** In B the slowest package of each backend suite job started after 11 to
+  37 s, and in A after 202 to 228 s. The tests of those three jobs took 8 minutes together, against 19 in A and 25 and
+  26 in round 11.
+- **A machine only has what its own jobs left there.** In B, race 2/5 and 5/5 ran where a race job had run in A, and
+  their slowest package started after 15 and 16 s. The machine of race 3/5 and 4/5 had not had one, and it took 203 and
+  204 s. No app job of B found the output of Flutter's build hooks. A new machine starts with nothing.
+  [#50](https://github.com/autobutler-org/errand/issues/50) plans a copy that all machines can read.
+- **Setup takes less than half as long**, because nothing is packed, sent or unpacked. `setup-go` took 9 and 2 s over 11
+  jobs, against 232 and 373 s in round 11. Flutter's setup and packages took 178 and 84 s over six jobs, against 345 and
+  490 s.
+- **The runs ended 10 and 9 s after their last real job**, against 108 and 98 s in round 11. The jobs on GitHub's
+  runners waited 6 to 18 s.
+- **The caches took 1 to 4 GB on each machine** after both runs. The disks have 315 GB.
+- **Go keeps test results in the same directory.** In B it did not run one small package again, because its result was
+  there. A job can then pass without running its tests. From round 13 on, `GOFLAGS=-count=1` turns that off.
+
 ## A day of agents
 
 What Quark's agents did on GitHub's runners between 2026-12-26 02:08 and 2026-12-28 01:45, and what the same runs would
