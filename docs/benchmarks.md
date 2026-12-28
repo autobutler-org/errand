@@ -759,6 +759,207 @@ as in round 13.
   ([#68](https://github.com/autobutler-org/errand/issues/68)).
 - **Memory reached 10.4 of 15.6 GiB**, on a machine with two app jobs and a suite job.
 
+## Round 15: today's Quark, with every open fix
+
+2026-12-28, 03:55 to 04:41. The tests are those of Quark's `main` from that day, about 40 changes newer than in round
+14, and the branch has every fix from these load tests that was still open. New in this round are the scroll tests that
+take seconds instead of minutes ([quark#5788](https://github.com/autobutler-org/quark/pull/5788)) and one raw picture
+instead of twelve in the race jobs ([quark#5796](https://github.com/autobutler-org/quark/pull/5796)). The backend tests
+now also run `restic`, the PostgreSQL client and other programs, and those come with the image instead of being
+installed in every job. Errand and the cluster stay as they were. A and B ran on the machines round 14 left behind, and
+C on new ones with empty caches. Runs [A](https://github.com/autobutler-org/quark/actions/runs/52220361259),
+[B](https://github.com/autobutler-org/quark/actions/runs/52221642244) and
+[C](https://github.com/autobutler-org/quark/actions/runs/52224364763). No run had fewer tests than round 14, and tests
+that need `restic` no longer skip themselves. A and C passed. Two jobs failed in B, both in one test that allows 15 s
+for a check of 100,000 hashes and took 16 and 19 s.
+
+The last column is [one run](https://github.com/autobutler-org/quark/actions/runs/52222153612) on GitHub's runners with
+the same fixes.
+
+| Whole run | Round 14 B | Round 14 C | A | B | C, empty caches | GitHub, same fixes |
+|---|---|---|---|---|---|---|
+| Machines used | 7 | 7 | 7 | 7 | 6 | |
+| Machine time, a machine with several jobs counted once | 45 min | 39 min | 41 min | 41 min | 50 min | 62 min |
+| Start to finish | 9.4 min | 10.6 min | 10.6 min | 9.0 min | 13.2 min | 8.0 min |
+| Cost of that machine time | $0.13 | $0.11 | $0.11 | $0.11 | $0.14 | $0.82, private |
+| Setup, all jobs together | 9 min | 9 min | 6 min | 10 min | 11 min | |
+| Tests, all jobs together | 79 min | 71 min | 76 min | 76 min | 102 min | |
+
+| Whole job | Round 14 B | Round 14 C | A | B | C, empty caches | GitHub, same fixes |
+|---|---|---|---|---|---|---|
+| api-chaos | 47 s | 39 s | 66 s | 30 s | 193 s | 84 s |
+| power-cut | 333 s | 184 s | 337 s | 262 s | 337 s | 171 s |
+| test-backend-race 1/5 | 307 s | 420 s | 560 s | 216 s | 610 s | 440 s |
+| test-backend-race 2/5 | 320 s | 394 s | 197 s | 237 s, failed | 342 s | 233 s |
+| test-backend-race 3/5 | 436 s | 374 s | 227 s | 477 s | 411 s | 333 s |
+| test-backend-race 4/5 | 259 s | 372 s | 347 s | 358 s | 391 s | 229 s |
+| test-backend-race 5/5 | 323 s | 182 s | 240 s | 225 s | 337 s | 215 s |
+| test-backend-suite 1/3 | 416 s | 434 s | 271 s | 461 s | 546 s | 380 s, all three |
+| test-backend-suite 2/3 | 302 s | 125 s | 214 s | 262 s | 266 s | |
+| test-backend-suite 3/3 | 338 s | 169 s | 217 s | 435 s, failed | 476 s | |
+| test-multiinstance | 350 s | 212 s | 239 s | 216 s | 356 s | 229 s |
+| test-frontend, app 1/3 | 416 s | 328 s | 464 s | 416 s | 504 s | 287 s |
+| test-frontend, app 2/3 | 530 s | 580 s | 510 s | 498 s | 515 s | 307 s |
+| test-frontend, app 3/3 | 347 s | 392 s | 412 s | 346 s | 516 s | 318 s |
+| test-frontend, other packages | 168 s | 136 s | 177 s | 212 s | 301 s | 159 s |
+| test-frontend, quark_widgets 1/2 | 242 s | 173 s | 280 s | 316 s | 336 s | 169 s |
+| test-frontend, quark_widgets 2/2 | 182 s | 310 s | 164 s | 216 s | 316 s | 177 s |
+
+- **The fixes help GitHub's runners as much.** Before them a full run took 106 minutes of jobs and 16.1 minutes from
+  start to finish there. With them it takes 62 and 8.0. On Errand's warm machines a run takes 9 to 11 minutes, for about
+  an eighth of what GitHub charges a private repository.
+- **A cache on the machine misses when dependencies change.** The app's first test started 62 and 63 s after the
+  packages were there when the machine had the output of Flutter's build hooks, and 205 to 287 s when it had none. In A
+  every machine missed, because Quark's dependencies had changed since round 14. In B two of three app jobs found it,
+  and the third was the last job of the run.
+- **New machines cost four minutes.** C took 13.2 minutes. Its first job started after 154 s, and then every job
+  compiled: the slowest package of the backend jobs started after 138 to 324 s, where it took 16 to 157 s in B. Round 16
+  fills the caches of new machines before their first job.
+- **Kubernetes put jobs of one kind on one machine.** In B one machine had two suite jobs and a race job at the same
+  time. The packages of suite 3/3 took 1,450 s there added up, and 577 s in A.
+- **The machines had work for 5.9 of the 9 minutes in B.** Some jobs take twice as long as others, so machines wait for
+  the last one. Round 17 divides the tests more evenly.
+- **Tests with a time limit fail on a busy machine.** The check of 100,000 hashes took 2 to 3 s on GitHub's runners and
+  6 to 16 s on Errand. It now counts its statements instead
+  ([quark#5804](https://github.com/autobutler-org/quark/pull/5804)), and C has that change.
+
+## Round 16: the first tries at filling new machines
+
+2026-12-28, 04:42 to 05:06. Before its first job starts, a new machine downloads what round 15's machines had in their
+caches ([iac#185](https://github.com/autobutler-org/iac/pull/185)): 91,393 files with 6.3 GB, in six archives with 1.95
+GiB, from a bucket in the machines' region. The tests are those of round 15. It did not work yet, and round 18 repeats
+it with these problems fixed.
+
+- **In the [first run](https://github.com/autobutler-org/quark/actions/runs/52226163367) no job started.**
+  DigitalOcean's DNS gives buckets of the same region a private address, and the chart's network policy blocks those.
+  Every machine would have waited about 15 minutes for its downloads, so the run was canceled after five. The pilot now
+  allows that address, and gives up on a bucket after seconds
+  ([iac#186](https://github.com/autobutler-org/iac/pull/186)).
+- **In the [second run](https://github.com/autobutler-org/quark/actions/runs/52227394767) one of six machines filled its
+  cache, and its three jobs failed.** The archives held only files, so `tar` made the folders itself, as root. The jobs
+  run as another user and could not write to them.
+- **The other five machines started with empty caches.** The six archives are unpacked at the same time, two of them
+  made the same folder at the same moment, and `tar` calls that an error. The step then uses nothing, as intended.
+  Archives that hold their folders avoid both problems ([iac#187](https://github.com/autobutler-org/iac/pull/187)).
+- **One machine could not reach the bucket in its first seconds.** Five connections timed out there. Later ones all
+  worked, so each download now tries more often.
+- **A frontend job failed on a machine with an empty cache.** Two jobs fetched the same Dart package from git into the
+  folder they share, and `pub` does not expect that. The download now holds a lock.
+- **Empty caches cost as much as in round 15.** The second run took 13.4 minutes and round 15 C 13.2. Its first job
+  started after 223 s. The cluster took a minute longer than usual to ask for machines, because the old ones had just
+  been deleted, and the failed downloads took 20 s.
+
+With the repaired archives, the step takes 10 s on a machine of the pilot. Go then compiles and links the tests of three
+packages with the race detector in 16 s, and in 105 s with an empty cache.
+
+## Round 17: tests divided more evenly
+
+2026-12-28, 05:07 to 05:27. The tests are those of round 16. The app's tests run in five jobs instead of three, and the
+weights that divide all tests over their jobs come from the latest rounds. A and B ran on the six machines of round 16
+and a new one. Runs [A](https://github.com/autobutler-org/quark/actions/runs/52229064605) and
+[B](https://github.com/autobutler-org/quark/actions/runs/52230281374). All jobs passed.
+
+The last column is [one run](https://github.com/autobutler-org/quark/actions/runs/52226607291) on GitHub's runners with
+the same fixes and weights, and with three app jobs.
+
+| Whole run | Round 15 A | Round 15 B | A | B | GitHub, same fixes |
+|---|---|---|---|---|---|
+| Machines used | 7 | 7 | 7 | 7 | |
+| Machine time, a machine with several jobs counted once | 41 min | 41 min | 44 min | 44 min | 61 min |
+| Start to finish | 10.6 min | 9.0 min | 9.2 min | 10.0 min | 9.7 min |
+| Cost of that machine time | $0.11 | $0.11 | $0.12 | $0.12 | $0.82, private |
+| Setup, all jobs together | 6 min | 10 min | 8 min | 15 min | |
+| Tests, all jobs together | 76 min | 76 min | 88 min | 80 min | |
+
+| Whole job | A | B | GitHub, same fixes |
+|---|---|---|---|
+| api-chaos | 68 s | 47 s | 87 s |
+| power-cut | 351 s | 229 s | 195 s |
+| test-backend-race 1/5 | 433 s | 439 s | 257 s |
+| test-backend-race 2/5 | 287 s | 410 s | 220 s |
+| test-backend-race 3/5 | 288 s | 273 s | 190 s |
+| test-backend-race 4/5 | 305 s | 235 s | 223 s |
+| test-backend-race 5/5 | 377 s | 186 s | 283 s |
+| test-backend-suite 1/3 | 519 s | 378 s | 548 s, all three |
+| test-backend-suite 2/3 | 236 s | 329 s | |
+| test-backend-suite 3/3 | 284 s | 365 s | |
+| test-multiinstance | 255 s | 388 s | 248 s |
+| test-frontend, app 1/5 | 431 s | 238 s | 272 s, a third of the tests |
+| test-frontend, app 2/5 | 366 s | 259 s | 268 s, a third of the tests |
+| test-frontend, app 3/5 | 355 s | 560 s | 353 s, a third of the tests |
+| test-frontend, app 4/5 | 255 s | 403 s | |
+| test-frontend, app 5/5 | 282 s | 212 s | |
+| test-frontend, other packages | 176 s | 323 s | 166 s |
+| test-frontend, quark_widgets 1/2 | 326 s | 216 s | 174 s |
+| test-frontend, quark_widgets 2/2 | 183 s | 225 s | 146 s |
+
+- **More even jobs did not make the run end sooner.** They did become more even on GitHub's runners, where the race jobs
+  took 190 to 283 s, and 215 to 440 s in round 15. On Errand the same job can take twice as long in one run as in the
+  other, because it depends on what the machine has cached and on the jobs next to it.
+- **One checkout took 411 s in B.** The job app 3/5 waited that long for `git fetch`, which takes 4 s in the median. The
+  run would otherwise have ended after 8.2 minutes. It happened in 4 of the 314 checkouts since round 10.
+- **19 jobs need a seventh machine.** Three jobs fit on a machine, so six machines hold 18. In A the last job waited
+  207 s for a new machine, and then had it to itself for 282 s.
+- **The caches decided more than the weights.** In B four of the five app jobs found the output of Flutter's build
+  hooks, and their first test started 50 to 66 s after the packages were there. The fifth did not, and took 217 s. The
+  slowest package of the race jobs started after 17 to 26 s on machines that had compiled with the race detector
+  before, and after 234 and 243 s on the one that had not.
+
+## Round 18: new machines start with full caches
+
+2026-12-28, 05:31 to 05:48. This is round 16 with its problems fixed
+([iac#187](https://github.com/autobutler-org/iac/pull/187)). Before its first job starts, a new machine downloads what
+the machines of round 17 had in their caches: 112,533 files with 7.9 GB, in seven archives with 2.4 GiB. The tests are
+those of round 17. A ran on seven new machines, and B on the same ones after it. Runs
+[A](https://github.com/autobutler-org/quark/actions/runs/52232172487) and
+[B](https://github.com/autobutler-org/quark/actions/runs/52233527010). All jobs passed.
+
+| Whole run | Round 15 C, new machines, empty caches | Round 17 A | Round 17 B | A, new machines | B |
+|---|---|---|---|---|---|
+| Machines used | 6 | 7 | 7 | 7 | 7 |
+| Machine time, a machine with several jobs counted once | 50 min | 44 min | 44 min | 35 min | 34 min |
+| Start to finish | 13.2 min | 9.2 min | 10.0 min | 10.1 min | 6.8 min |
+| First test job started after | 154 s | 26 s | 28 s | 179 s | 30 s |
+| Cost of that machine time | $0.14 | $0.12 | $0.12 | $0.10 | $0.09 |
+| Setup, all jobs together | 11 min | 8 min | 15 min | 10 min | 8 min |
+| Tests, all jobs together | 102 min | 88 min | 80 min | 71 min | 69 min |
+
+| Whole job | A, new machines | B |
+|---|---|---|
+| api-chaos | 39 s | 45 s |
+| power-cut | 241 s | 233 s |
+| test-backend-race 1/5 | 262 s | 348 s |
+| test-backend-race 2/5 | 281 s | 247 s |
+| test-backend-race 3/5 | 391 s | 348 s |
+| test-backend-race 4/5 | 261 s | 248 s |
+| test-backend-race 5/5 | 159 s | 191 s |
+| test-backend-suite 1/3 | 375 s | 235 s |
+| test-backend-suite 2/3 | 188 s | 158 s |
+| test-backend-suite 3/3 | 201 s | 347 s |
+| test-multiinstance | 317 s | 216 s |
+| test-frontend, app 1/5 | 314 s | 318 s |
+| test-frontend, app 2/5 | 255 s | 200 s |
+| test-frontend, app 3/5 | 245 s | 181 s |
+| test-frontend, app 4/5 | 334 s | 307 s |
+| test-frontend, app 5/5 | 306 s | 307 s |
+| test-frontend, other packages | 150 s | 210 s |
+| test-frontend, quark_widgets 1/2 | 266 s | 248 s |
+| test-frontend, quark_widgets 2/2 | 258 s | 257 s |
+
+- **Full caches save three minutes on new machines**, and a third of the machine time. Their jobs ran as fast as on
+  machines that had been at work for hours.
+- **Filling took 14 to 20 s on five machines.** On the other two the first connections to the bucket timed out, and it
+  took 28 and 30 s.
+- **B is the fastest run of all rounds.** Every job found its caches. The slowest package started 12 to 38 s into the
+  test step in all eight backend jobs. GitHub's runners needed 8.0 and 9.7 minutes for the same tests.
+- **The first job still waits three minutes on new machines.** DigitalOcean had them after about 50 s, and opened them
+  to jobs 50 to 60 s later. The image took 20 s for backend and 45 s for frontend jobs, the containers that prepare a
+  job 20 s, and filling 15 s. Most of these steps could overlap.
+- **Databases waited for a CPU.** On the machine with three backend jobs, PostgreSQL's processes stood still for 30% of
+  a minute in B. `dockerd` starts them outside the job's pod, where they share a small part of the CPUs
+  ([#69](https://github.com/autobutler-org/errand/issues/69)). The race tests of `internal/db` send many small queries
+  one after another. They took 172 to 307 s in rounds 17 and 18, and 53 s on GitHub's runner. Round 19 changes that.
+
 ## A day of agents
 
 What Quark's agents did on GitHub's runners between 2026-12-26 02:08 and 2026-12-28 01:45, and what the same runs would
@@ -783,25 +984,30 @@ passed:
 | All | 305 | 89 min |
 
 **How many machines that takes.** This is calculated, with the real start times, sides and cancellations of the 414 runs
-that ran tests, the job times of round 10, and two jobs on a machine. A new machine takes 150 s, and an idle one stops
-after ten minutes. For one full run the calculation gives 113 machine minutes, where rounds 10 and 11 measured 96 to
-101, so its machine time is a little high.
+that ran tests, the job times of round 18, and three jobs on a machine, at most two of them frontend jobs. A new machine
+takes 150 s, and an idle one stops after ten minutes. For one full run the calculation gives 41 machine minutes, where
+round 18 measured 34 and 35, so its machine time is a little high.
 
 | Machines at most | Machine hours a day | Cost a day | Median run | 9 of 10 runs end within |
 |---|---|---|---|---|
-| 10 | 191 | $32 | 183 min | 357 min |
-| 15 | 255 | $42 | 26 min | 54 min |
-| 20 | 308 | $51 | 19 min | 30 min |
-| 30 | 382 | $64 | 17 min | 20 min |
-| 45 | 421 | $70 | 17 min | 20 min |
-| GitHub's runners, measured without the emulator test | | $246 if private, $0 for Quark | 18 min | 28 min |
+| 5 | 87 | $14 | 14 min | 42 min |
+| 6 | 100 | $17 | 11 min | 27 min |
+| 8 | 128 | $21 | 9 min | 15 min |
+| 10 | 150 | $25 | 7 min | 12 min |
+| 12 | 170 | $28 | 7 min | 10 min |
+| 15 | 194 | $32 | 7 min | 10 min |
+| 30 | 227 | $38 | 7 min | 10 min |
+| GitHub's runners with the same tests, when no job waits for one | | $122 if private, $0 for Quark | 8 min | 8 min |
+| GitHub's runners with the tests of those days, measured | | $246 if private, $0 for Quark | 18 min | 28 min |
 
-- **The pilot's 15 machines would be slower than GitHub** for this load. With 20 a run takes about as long, and with 30
-  it is faster.
-- **More than 30 machines gain nothing.** Then the longest job decides the time.
-- **Five machines that always run gain nothing either**, and cost $6 more a day. The agents start a run every seven
-  minutes on average, so idle machines are rarely stopped.
-- **Filling machines up first**, where Kubernetes spreads jobs out, would save 1 to 5%.
+- **Ten to twelve machines are enough** for this load. More of them cost more and gain nothing, because then the longest
+  job decides the time.
+- **A pool that is too small falls behind quickly.** With 10 machines 9 of 10 runs end within 12 minutes, and with 5 the
+  same runs take up to 42.
+- **The rounds paid off more than machines did.** With the job times of round 10 and two jobs on a machine, the same
+  days needed 20 machines and $51 a day for a median of 19 minutes.
+- **Machines that always run gain nothing.** The agents start a run every seven minutes on average, so idle machines are
+  rarely stopped.
 
 ## Several Flutter compilers in one job
 
