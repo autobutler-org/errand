@@ -5,8 +5,8 @@ checks. It shows how to split and tune those checks so they finish sooner and co
 GitHub's runners too.
 
 Every number comes from the [load tests](benchmarks.md) of [Quark](https://github.com/autobutler-org/quark), a Go server
-with a Flutter app. One full run is 17 jobs, and took over two hours of job time at the start. Two runs of the same code
-have differed by 20%, so measure a change twice before you believe a small gain.
+with a Flutter app. One full run is 17 to 19 jobs, and took over two hours of job time at the start. Two runs of the
+same code have differed by 20%, so measure a change twice before you believe a small gain.
 
 To move a pipeline, follow the [checklist](#checklist). The sections explain each step.
 
@@ -18,6 +18,8 @@ To move a pipeline, follow the [checklist](#checklist). The sections explain eac
 | Two jobs on each machine | 134 to 160 machine minutes a run | 105 to 114 | [round 7] |
 | Three jobs on each machine | 50 and 60 machine minutes a run | 45 and 39 | [round 14] |
 | Caches put on new machines before their first job | 50 machine minutes a run, and 13.2 min from start to finish | 35 and 10.1 min | [round 18] |
+| Images and caches put there while the machine is still closed | 171 s until the first job on new machines | 119 s | [round 21] |
+| Flutter's last test compile kept on the machine | 186 s for the tests of a frontend job, in the median | 144 s | [round 22] |
 | Code generators in the image | 1,048 s over ten jobs when the cache missed | 6 to 9 s | [round 8] |
 | A copied test database, and cheaper coverage | 2,331 to 2,399 s of suite tests | 1,010 to 1,469 s | [round 10] |
 | Images split by tool and matched to the job | 184 to 211 s to download | 19 to 23 s for backend jobs | [round 1] |
@@ -91,6 +93,12 @@ index ([quark#5805]).
   ([round 5]). Its tests now take turns by name, and the other packages move as a whole.
 - **Check that every test is in exactly one part.** Otherwise a new package is in none, and nothing says so.
 - **A job is never shorter than its slowest test.** Fix that test before you add more jobs.
+- **The same is true of its slowest package.** In [round 20] one package took 88 to 94% of the test step in each race
+  job, because its tests ran one after another. Side by side (`t.Parallel()` in Go), the tests of two of these packages
+  took 40 to 50% less time ([round 23]). The jobs only get shorter once the next package is faster too.
+- **Tests can run side by side when they share nothing**, such as environment variables, a folder, a name in a database
+  or a variable of the package. Repeat them under the race detector, with 8 and with 16 at once. One of Quark's races
+  only showed with 16.
 
 ## 4. Choose how many jobs
 
@@ -138,6 +146,9 @@ runners:
 - **Request the memory a job was measured to need.** Jobs can take turns on a CPU, but not in memory. Quark's frontend
   jobs request 5,000 MiB, so at most two of them share a machine, with one backend job next to them. The most that a
   machine used was 10.4 of 15.6 GiB ([round 14]).
+- **Count the containers a job starts.** In 0.3.0 and newer a job's database uses the job's own share of the CPUs and
+  counts towards its memory limit, so measure both together. Before, containers were outside all limits, and one job's
+  database could slow down its neighbors ([round 19]).
 - **Two or three sizes are enough.** Quark uses one for backend jobs, one for frontend jobs, and one that takes a whole
   machine.
 - **Watch the longest job.** All jobs added up took 134 to 160 minutes with a machine each, and 169 to 175 with two on a
@@ -186,10 +197,16 @@ env:
   had only older ones ([round 15]).
 - **A new machine starts with nothing.** A run on seven new machines took 17.0 minutes, and the next two on the same
   machines 9.4 and 10.6 ([round 14]).
-- **Fill new machines before their first job.** An init container can download what earlier runs left behind. That took
-  14 to 30 s for 7.9 GB, and a run on new machines ended three minutes sooner ([round 18]). The chart has no option for
-  it yet ([#50]). Give the download enough retries, because a new machine may need a minute and a half before its pods
-  reach a private address ([round 19]).
+- **Fill new machines before their first job.** An archive of what earlier runs left behind takes 14 to 30 s to download
+  and unpack, for 7.9 GB, and a run on new machines ended three minutes sooner ([round 18]). The chart has no option for
+  it yet ([#50]).
+- **Do it while the machine is still closed.** A new machine takes no jobs for about a minute. A DaemonSet that
+  tolerates every taint can pull the images and fill the caches in that time. Let it use the machine's own address
+  (`hostNetwork`), because pods may need a minute and a half before they reach a private one. The first job then started
+  52 s sooner ([round 20], [round 21]).
+- **Keep the last compile of `flutter test`.** It is in `build/test_cache`, 31 to 104 MB for each kind of job. A small
+  test took 11 s with it and 53 s without ([round 22]). It names every source by its full path, so it only helps in a
+  checkout at the same place.
 - **Every job on a label can change what the next one reads.** Give jobs that build releases a label and machines of
   their own, as the [README](../README.md#node-local-cache) describes.
 
@@ -292,13 +309,19 @@ Moving to machines with more or slower CPUs finds tests that only passed by luck
 |---|---|---|
 | PostgreSQL ran out of lock space | 8 CPUs run twice as many test packages at once as 4 | Raise `max_locks_per_transaction` ([round 4]) |
 | Tests with short time limits | Slower cores, or a busy neighbor | Count the work the test does, such as its database statements, and keep a time limit only to stop a hang ([round 0], [quark#5804]) |
+| A test that wants one message for three events within 250 ms | The machine needed longer for the three | Test the window on a clock that stands still while the test works, such as Go's `testing/synctest` ([quark#5810]) |
 | Tests that expect "just now", when 25 test files share a process | The file took the time when it was loaded, and its tests ran more than a minute later | Take the time inside each test. To find them all, run the suite once with a minute's wait before every test ([quark#5797]) |
 | A test that counted leftovers in a shared database | Another package used the database at the same moment | Give the test a database of its own ([round 10]) |
 | A test that a name does not appear in random bytes | Now and then they spell it by chance | Use a name they cannot spell, such as one with letters that hex does not have ([round 8]) |
 | A limit on heap memory | A busy machine collects garbage later | Count the bytes that the code allocates ([round 8]) |
 | Every test of a job, before it began | The site with the test files timed out five times | Cache them, and retry ([round 7]) |
 | Nothing, but no job started | Machines that fill their caches from a DigitalOcean bucket waited for a private address, which the chart's network policy blocks | [Allow the address](../README.md#network-policy), and give every download a time limit ([round 16]) |
-| Nothing, but one checkout in 80 took three to seven minutes | The same 44 MB usually arrive in 4 s. It happens on GitHub's runners too | Set `GIT_HTTP_LOW_SPEED_LIMIT: 1000000` and `GIT_HTTP_LOW_SPEED_TIME: 20`. Git then gives up below 1 MB/s, and the checkout tries again. A limit of 1000 did not help ([quark#5781]) |
+| Nothing, but one checkout in 80 took three to seven minutes | The same 44 MB usually arrive in 4 s. It happens on GitHub's runners too | Set `GIT_HTTP_LOW_SPEED_LIMIT: 1000000` and `GIT_HTTP_LOW_SPEED_TIME: 20`. Git then gives up below 1 MB/s, and the checkout tries again. The second connection brought in 2 s what the first had not in 20. A limit of 1000 did not help ([quark#5781]) |
+
+**Run the tests once with an empty home folder, and look at what they leave in it.** On a CI machine nobody notices when
+a test uses the home folder. On a laptop, where agents run the same tests, it is somebody's data. Quark's chat tests
+deleted the chat attachments of the Quark installed there, and an album test filled whatever database the environment
+named ([quark#5812]).
 
 **Look for tests that skip themselves.** Some of Quark's tests skip when `restic`, `zbarimg` or `exiftool` is missing,
 and a job without them still passes ([quark#5768]). Compare the number of skipped tests before and after the move.
@@ -348,7 +371,8 @@ start to finish, the cost and every failure, as in [benchmarks.md](benchmarks.md
       with GitHub's runners.
 - [ ] Fix the failures that come from the machine, with the table in
       [section 10](#10-make-tests-ready-for-another-machine).
-- [ ] Sort the tests by time and fix the slowest five.
+- [ ] Run the tests once with an empty home folder, and fix those that leave something in it.
+- [ ] Sort the tests by time and fix the slowest five. Let the longest package run its tests side by side.
 - [ ] Build an image for each kind of job. The setup steps should take seconds and download nothing that is in it.
 - [ ] Keep caches on the machines' disks, and make sure that every test still runs. For what stays in GitHub's cache,
       read the usage, use one key for each kind of build, and save on `main` only.
@@ -377,6 +401,8 @@ start to finish, the cost and every failure, as in [benchmarks.md](benchmarks.md
 [quark#5804]: https://github.com/autobutler-org/quark/pull/5804
 [quark#5805]: https://github.com/autobutler-org/quark/issues/5805
 [quark#5808]: https://github.com/autobutler-org/quark/pull/5808
+[quark#5810]: https://github.com/autobutler-org/quark/issues/5810
+[quark#5812]: https://github.com/autobutler-org/quark/issues/5812
 [round 0]: benchmarks.md#round-0-errand-before-any-tuning
 [round 1]: benchmarks.md#round-1-split-images
 [round 2]: benchmarks.md#round-2-tools-where-the-setup-actions-look
@@ -397,3 +423,7 @@ start to finish, the cost and every failure, as in [benchmarks.md](benchmarks.md
 [round 17]: benchmarks.md#round-17-tests-divided-more-evenly
 [round 18]: benchmarks.md#round-18-new-machines-start-with-full-caches
 [round 19]: benchmarks.md#round-19-databases-inside-their-jobs-limits
+[round 20]: benchmarks.md#round-20-jobs-spread-over-the-machines
+[round 21]: benchmarks.md#round-21-machines-prepared-while-they-are-closed
+[round 22]: benchmarks.md#round-22-flutters-last-compile-stays-on-the-machine
+[round 23]: benchmarks.md#round-23-four-packages-run-their-tests-side-by-side
