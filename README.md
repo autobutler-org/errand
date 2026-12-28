@@ -53,6 +53,7 @@ defaults:                          # every runner starts from these
     limits: { cpu: 3500m, memory: 10Gi }   # on the pod; requests default to limits
   minRunners: 0
   # image and dindImage default to pinned versions of GitHub's runner and Docker
+  dockerHubMirror: ""              # optional, see Caches
   containerMode: dind              # or "" for jobs that need no Docker
   pod:                             # raw runner pod spec
     tolerations:
@@ -96,6 +97,74 @@ into `charts/errand/templates/_gha-rs-*.tpl`, and the controller's service accou
 and namespace come from this release, so nothing calls `lookup`.
 [`charts/errand/ci/values.yaml`](charts/errand/ci/values.yaml) sets every kind of
 field, and [`examples/k3s.yaml`](examples/k3s.yaml) is a small one to copy.
+
+## Caches
+
+**Keep `actions/setup-go`, `setup-node`, `setup-python` and similar actions in your workflows.** They
+work on errand as they do on GitHub-hosted runners. Runner pods start empty every time, so baking the
+tools into the runner image and dropping these actions also drops the caches they restore, and each
+job then downloads and compiles everything again.
+
+```yaml
+- uses: actions/setup-go@v7      # caches modules and build outputs by default
+  with:
+    go-version-file: go.mod
+```
+
+These caches live in GitHub's cache service, which already keeps what a pull request saves away from
+`main`. errand does not replace or intercept that service. The two options below are off by default.
+
+### Docker Hub mirror
+
+`defaults.dockerHubMirror`, or `dockerHubMirror` on one runner, is the URL of a pull-through mirror
+that the Docker daemon tries before Docker Hub. Any registry that can mirror Docker Hub works;
+[Larder](https://github.com/autobutler-org/larder) is one, and is not required.
+
+- It covers images that jobs pull from Docker Hub. The runner pod's own images are pulled by the node.
+- If the mirror has a private address, allow it in `networkPolicy.egress`.
+- The URL cannot hold a user name or password.
+
+### Node-local cache
+
+`cache` on a runner mounts a directory of its node at `/cache` in the runner container. The directory is
+`/var/lib/errand/cache/<trust>/<owner>/<repository>`, so repositories and trust levels never share one.
+[`examples/cache.yaml`](examples/cache.yaml) has a label for pull requests and one for `main`.
+
+Use it for tools that keep a safe concurrent cache, since jobs on one node share it. For Go:
+
+```yaml
+env:
+  GOMODCACHE: /cache/go-mod
+  GOCACHE: /cache/go-build
+steps:
+  - uses: actions/setup-go@v7
+    with:
+      go-version-file: go.mod
+      cache: false               # the files are already on the node
+```
+
+**`trust` describes who can use the label; it does not limit them.** Use `untrusted` for any label a pull
+request can reach, including one from a branch of the same repository. Use `trusted` only when all of
+these hold:
+
+1. The label has its own `runnerGroup`, whose **Workflow access** is **Selected workflows**, each pinned
+   to the branch: `my-org/app/.github/workflows/main.yaml@refs/heads/main`. An `if:` in the workflow is
+   not enough, because a pull request can edit it. GitHub documents this setting for
+   [Enterprise Cloud](https://docs.github.com/en/enterprise-cloud@latest/actions/how-tos/manage-runners/self-hosted-runners/manage-access)
+   only; without it, use `untrusted`.
+2. Those workflows never run code from a pull request. `pull_request_target`, `workflow_run` and
+   `issue_comment` run the version on `main`, so a workflow that uses one and checks out the pull request passes the pin.
+3. The label has its own nodes, because a job with Docker can take over its node and write to any
+   directory there. Label the nodes, and give both runners a `pod.nodeSelector` with the same key and
+   different values. Never move a node from untrusted to trusted without wiping it.
+
+The chart refuses to render a trusted cache in the Default group, or one that shares its group or nodes
+with a runner whose cache is not trusted. It cannot see GitHub's settings or other releases on the
+cluster, so check those yourself.
+
+Each label's cache is meant for one repository, but only the runner group's repository list keeps
+others from using the label. Nothing deletes old files: watch the node's disk, and clear the directory
+when no job is running.
 
 ## Security
 
@@ -168,7 +237,7 @@ differently when they translate OTLP.
 - **Queue time is not complete.** ARC starts its startup clock when a job is assigned to the scale
   set. Time spent in GitHub's queue before that, with the label full or the listener down, is missing.
 - **The objective** is 95% of jobs started within 60 s and 99% within 5 min on warm nodes, over 28 days.
-- **Watch for absence.** A dead cluster sends nothing, so alert when `up` disappears.
+- **Watch for absence.** A dead cluster sends nothing, so the [alerts](#alerts) fire when `up` disappears.
 - `cicd.worker.count`, by `cicd.worker.state`, follows the OpenTelemetry CI/CD conventions. ARC's
   other metrics keep their own names.
 
@@ -197,6 +266,57 @@ which anyone can read, so list only public repositories there. Until the `PROMET
 set on this repository, it says that the minutes were not compared. The workflow's own token allows
 1,000 API requests an hour, and the script waits when it runs out; a `REPORT_GH_TOKEN` secret raises that.
 
+## Canary
+
+A dead cluster cannot report itself, so two workflows watch it from GitHub:
+
+- [`canary`](.github/workflows/canary.yaml) runs hourly, with one job per label that prints a line and
+  runs a container.
+- [`canary-check`](.github/workflows/canary-check.yaml) runs half an hour later on `ubuntu-latest`. It
+  fails and names the label when a canary did not succeed within 10 minutes of being created, and
+  when no canary ran for 2 hours. A stopped listener normally shows up within two hours; GitHub can
+  start scheduled runs late.
+
+**Run them from a private repository.** This one is public, and a runner group that is
+[closed to forks](#security) does not serve public repositories. Copy both files into a private
+repository that the group allows, then set a variable there:
+
+```bash
+gh variable set CANARY_LABELS --repo my-org/errand-canary --body '["errand-x64", "errand-x64-large"]'
+```
+
+Both workflows skip their jobs until it is set, and the first check after that can fail because no
+canary has run yet. The labels need Docker (`containerMode: dind`). GitHub emails a failed scheduled
+run to whoever last changed its cron line, so make sure that person reads it.
+
+[`scripts/canary.py`](scripts/canary.py) works out availability from the same results. The objective
+is 99% of canaries finished within 10 minutes, over 28 days:
+
+```bash
+export GH_TOKEN="$(gh auth token)"
+scripts/canary.py availability my-org/errand-canary
+```
+
+It counts first attempts of scheduled runs only. It also prints how many of the hourly canaries ran,
+because GitHub sometimes drops one and that hour is then in neither count.
+
+## Alerts
+
+[`alerts/errand.yaml`](alerts/errand.yaml) holds Prometheus alerting rules. Load it into whatever
+evaluates rules on your metrics, outside the errand cluster, and set `repository` in the last rule to
+the name of the repository that runs the canary. `make alerts` fires each rule on made-up data.
+
+| Alert | Fires when | What to do |
+|---|---|---|
+| `ErrandJobsWaiting` | more than 10% of the jobs that started in the last hour waited over 5 minutes | Run `kubectl -n errand get pods`. If runner pods are `Pending`, describe one: it needs a node, or its limits do not fit. If none are, the label is full: raise `maxRunners` if the nodes have room. |
+| `ErrandListenerDown` | a listener seen in the last day has been down or gone for 10 minutes | Run `kubectl -n errand get pods`. If the listener is missing or restarting, read `kubectl -n errand logs deploy/errand-controller`: a bad GitHub App key or runner group shows up there. If `kubectl` cannot connect, the cluster is down: restore it, and move urgent jobs to GitHub-hosted runners. |
+| `ErrandCanaryMissedTwice` | a label had no successful canary for 2.5 hours, which is two in a row | Open the last canary run. If its job is queued, follow `ErrandListenerDown`. If it failed, read its log. If there is no run, enable the workflow. |
+
+- `canary-check` reports two misses in a row under the same name, `ErrandCanaryMissedTwice`, without
+  using any metrics. It is the one that still works when the metrics backend is down too.
+- `ErrandJobsWaiting` uses ARC's clock, which misses [time in GitHub's queue](#telemetry).
+- After you remove a label, the last two alerts fire for up to a day or so. Silence them.
+
 ## Usage
 
 Run `make help` for the targets. `make tools` downloads the pinned helm, kubeconform and
@@ -204,7 +324,7 @@ helm-unittest into `bin/`; `make check` lints the chart and validates the render
 (ARC's CRDs included) with the CI values and every file in `examples/`, runs the unit tests in
 `charts/errand/tests/` and `test/test_*.py`, and runs `make drift`,
 which diffs one runner against upstream `gha-runner-scale-set` at the chart's appVersion.
-CI runs the same thing, and `make e2e`, which needs Docker and kind.
+CI runs the same thing, and `make e2e`, which needs Docker and kind and includes `make alerts`.
 `make doctor` reports missing tools and GitHub settings that are [open to forks](#security), and how to
 fix them.
 

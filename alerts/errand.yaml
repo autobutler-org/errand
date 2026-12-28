@@ -1,0 +1,42 @@
+# Prometheus alerting rules for errand's metrics. README.md#alerts explains them,
+# and test/alerts.yaml fires each one (make alerts).
+groups:
+  - name: errand
+    rules:
+      - alert: ErrandJobsWaiting
+        expr: |
+          1 - sum by (scale_set) (increase(gha_job_startup_duration_seconds_bucket{le=~"300(.0)?"}[1h]))
+            / sum by (scale_set) (increase(gha_job_startup_duration_seconds_count[1h]))
+          > 0.1
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $value | humanizePercentage }} of {{ $labels.scale_set }} jobs in the last hour waited more than 5 minutes"
+          next_step: "Run kubectl -n errand get pods. Pending runner pods need a node: describe one to see why. If there are none, the label is full: raise maxRunners if the nodes have room."
+          runbook_url: https://github.com/autobutler-org/errand#alerts
+
+      # A listener whose pod or cluster is gone has no up series at all, so this
+      # looks for the ones seen in the last day that are not up now.
+      - alert: ErrandListenerDown
+        expr: |
+          group by (scale_set) (last_over_time(up{component="runner-scale-set-listener"}[1d]))
+          unless sum by (scale_set) (up{component="runner-scale-set-listener"}) > 0
+        for: 10m
+        labels: { severity: critical }
+        annotations:
+          summary: "the {{ $labels.scale_set }} listener has been down for 10 minutes, so its jobs do not start"
+          next_step: "Run kubectl -n errand get pods. If the listener is missing or restarting, read kubectl -n errand logs deploy/errand-controller. If kubectl cannot connect, the cluster is down."
+          runbook_url: https://github.com/autobutler-org/errand#alerts
+
+      # Canaries start hourly, so 2.5 hours without a success is two missed ones,
+      # with time for GitHub to start the second late. The offset gives a new
+      # label time to run its first canaries. Set repository to the one that runs
+      # canary.yaml; it should run no other jobs on errand.
+      - alert: ErrandCanaryMissedTwice
+        expr: |
+          group by (scale_set) (last_over_time(up{component="runner-scale-set-listener"}[1d] offset 3h))
+          unless sum by (scale_set) (increase(gha_completed_jobs_total{repository="errand", job_result="succeeded"}[150m])) > 0
+        labels: { severity: critical }
+        annotations:
+          summary: "{{ $labels.scale_set }} missed two canaries in a row"
+          next_step: "Open the last canary run in GitHub. If its job is queued, treat it as ErrandListenerDown. If it failed, read its log. If there is no run, enable the canary workflow."
+          runbook_url: https://github.com/autobutler-org/errand#alerts

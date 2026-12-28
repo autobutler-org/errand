@@ -61,7 +61,7 @@ bad=$(jq -r '[.data[] | keys[]] | unique - ["__name__","component","deployment_e
 [[ -z $bad ]] || { echo "unexpected labels: $bad" >&2; exit 1; }
 if grep -oE 'LEAK|-runner-[a-z0-9]+' "$work/series"; then echo "a job name, branch or pod name was exported" >&2; exit 1; fi
 prom query 'query=target_info' | jq -e '.data.result[0].metric | .job == "errand" and .k8s_cluster_name == "e2e" and .deployment_environment_name == "test"' >/dev/null
-prom query 'query=errand_runner_pods{phase="pending"}' | jq -e '.data.result | length == 1 and .[0].value[1] == "1" and .[0].metric.scale_set == "errand-x64"' >/dev/null
+prom query 'query=errand_runner_pods{phase="pending"}' | jq -e '[.data.result[] | [.metric.scale_set, .value[1]]] | sort == [["errand-x64", "1"], ["errand-x64-quark-full", "1"], ["errand-x64-runner", "1"]]' >/dev/null
 prom query 'query=cicd_worker_count' | jq -e '[.data.result[].metric.cicd_worker_state] | sort == ["available", "busy"]' >/dev/null
 
 # One batch can arrive while later ones are rejected, so wait for several from

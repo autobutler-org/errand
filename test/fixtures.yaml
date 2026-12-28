@@ -1,5 +1,5 @@
-# Prometheus receives the collector's OTLP. The two pods stand in for a listener
-# and a waiting runner, because the real ones need a GitHub App.
+# Prometheus receives the collector's OTLP. The other pods stand in for a listener
+# and waiting runners, because the real ones need a GitHub App.
 apiVersion: v1
 kind: Pod
 metadata:
@@ -67,10 +67,27 @@ spec:
       volumeMounts: [{ name: srv, mountPath: /srv }]
   volumes: [{ name: srv, configMap: { name: fake-listener } }]
 ---
+# ARC names a runner pod <scale set>-runner-<id>.
 apiVersion: v1
 kind: Pod
 metadata:
-  name: errand-x64-abcde-runner-fghij
+  name: errand-x64-runner-fghij
+spec:
+  nodeSelector: { errand.test/never: "true" }
+  containers: [{ name: runner, image: busybox:1.37 }]
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: errand-x64-quark-full-runner-fghij
+spec:
+  nodeSelector: { errand.test/never: "true" }
+  containers: [{ name: runner, image: busybox:1.37 }]
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: errand-x64-runner-runner-fghij
 spec:
   nodeSelector: { errand.test/never: "true" }
   containers: [{ name: runner, image: busybox:1.37 }]

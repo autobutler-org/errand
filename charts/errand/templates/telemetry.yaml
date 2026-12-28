@@ -135,8 +135,9 @@ data:
           - statements:
               - set(datapoint.attributes["node"], resource.attributes["k8s.node.name"]) where IsMatch(metric.name, "^k8s\\.node\\.")
               # One pod per job, so pods become a count by scale set and phase.
+              # ARC names each pod <scale set>-runner-<id>.
               - set(datapoint.attributes["scale_set"], resource.attributes["k8s.pod.name"]) where metric.name == "k8s.pod.phase"
-              - replace_pattern(datapoint.attributes["scale_set"], "-[a-z0-9]+-runner-[a-z0-9]+$", "") where metric.name == "k8s.pod.phase"
+              - replace_pattern(datapoint.attributes["scale_set"], "-runner-[a-z0-9]+$", "") where metric.name == "k8s.pod.phase"
               - set(datapoint.attributes["phase"], "pending") where metric.name == "k8s.pod.phase" and datapoint.value_int == 1
               - set(datapoint.attributes["phase"], "running") where metric.name == "k8s.pod.phase" and datapoint.value_int == 2
               - set(datapoint.attributes["phase"], "succeeded") where metric.name == "k8s.pod.phase" and datapoint.value_int == 3

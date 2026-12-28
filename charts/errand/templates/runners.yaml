@@ -15,6 +15,7 @@ and that is also its runs-on label.
 {{- fail "github.secret must name an existing Secret" }}
 {{- end }}
 {{- $seen := list }}
+{{- include "errand.validateTrust" . }}
 {{- range $runner := .Values.runners }}
 {{- $r := mergeOverwrite (deepCopy $.Values.defaults) (deepCopy $runner) }}
 {{- $label := required "every runner needs a label" $r.label }}
@@ -30,11 +31,21 @@ and that is also its runs-on label.
 {{- end }}
 {{- $spec = mergeOverwrite $spec $r.pod }}
 {{- $container := mergeOverwrite (dict "name" "runner" "image" $r.image "command" (list "/home/runner/run.sh")) $r.container }}
+{{- with $r.cache }}
+{{- /* Trust comes first in the path, so no repository name can lead into another trust level. */}}
+{{- $path := printf "/var/lib/errand/cache/%s/%s" .trust (lower .repository) }}
+{{- $mounts := list (dict "name" "errand-cache" "mountPath" "/cache") }}
+{{- $_ := set $spec "volumes" (append (default list $spec.volumes) (dict "name" "errand-cache" "hostPath" (dict "path" $path "type" "DirectoryOrCreate"))) }}
+{{- $_ := set $container "volumeMounts" (concat (default list $container.volumeMounts) $mounts) }}
+{{- /* The kubelet creates the directory for root only, and images differ in their runner user. */}}
+{{- $init := dict "name" "init-errand-cache" "image" $container.image "command" (list "chmod" "0777" "/cache") "securityContext" (dict "runAsUser" 0 "runAsNonRoot" false) "volumeMounts" $mounts }}
+{{- $_ := set $spec "initContainers" (prepend (default list $spec.initContainers) $init) }}
+{{- end }}
 {{- $_ := set $spec "containers" (prepend (default list $spec.containers) $container) }}
 {{- $values := dict
   "githubConfigUrl" $.Values.github.configUrl
   "githubConfigSecret" $.Values.github.secret
-  "runnerGroup" $.Values.github.runnerGroup
+  "runnerGroup" (default $.Values.github.runnerGroup $r.runnerGroup)
   "runnerScaleSetName" (printf "errand-%s" $label)
   "minRunners" $r.minRunners
   "maxRunners" $r.maxRunners
@@ -59,6 +70,10 @@ and that is also its runs-on label.
 ---
 {{ include "errand.gha-rs.manager_role_binding" $context }}
 ---
-{{- /* Upstream hardcodes docker:dind. Replacing it here keeps the vendored file unchanged. */}}
-{{ include "errand.gha-rs.autoscalingrunnerset" $context | replace "image: docker:dind" (printf "image: %s" $r.dindImage) }}
+{{- /* Upstream hardcodes docker:dind and dockerd's flags. Replacing them here keeps the vendored file unchanged. */}}
+{{- $set := include "errand.gha-rs.autoscalingrunnerset" $context | replace "image: docker:dind" (printf "image: %s" $r.dindImage) }}
+{{- with $r.dockerHubMirror }}
+{{- $set = regexReplaceAll "(?m)^( *)- --group=\\$\\(DOCKER_GROUP_GID\\)$" $set (printf "${0}\n${1}- --registry-mirror=%s" .) }}
+{{- end }}
+{{ $set }}
 {{- end }}

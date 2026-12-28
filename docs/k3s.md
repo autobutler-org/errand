@@ -105,7 +105,7 @@ kubectl -n errand get pods --watch
 ```
 
 Wait for three pods to be `Running`: `errand-controller-...`, a `...-listener`, and one
-`errand-x64-...-runner-...`, which is the warm runner. The first runner takes longest because it
+`errand-x64-runner-...`, which is the warm runner. The first runner takes longest because it
 downloads the runner and Docker images.
 
 ## 6. Run a job
