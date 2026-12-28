@@ -984,25 +984,30 @@ passed:
 | All | 305 | 89 min |
 
 **How many machines that takes.** This is calculated, with the real start times, sides and cancellations of the 414 runs
-that ran tests, the job times of round 10, and two jobs on a machine. A new machine takes 150 s, and an idle one stops
-after ten minutes. For one full run the calculation gives 113 machine minutes, where rounds 10 and 11 measured 96 to
-101, so its machine time is a little high.
+that ran tests, the job times of round 18, and three jobs on a machine, at most two of them frontend jobs. A new machine
+takes 150 s, and an idle one stops after ten minutes. For one full run the calculation gives 41 machine minutes, where
+round 18 measured 34 and 35, so its machine time is a little high.
 
 | Machines at most | Machine hours a day | Cost a day | Median run | 9 of 10 runs end within |
 |---|---|---|---|---|
-| 10 | 191 | $32 | 183 min | 357 min |
-| 15 | 255 | $42 | 26 min | 54 min |
-| 20 | 308 | $51 | 19 min | 30 min |
-| 30 | 382 | $64 | 17 min | 20 min |
-| 45 | 421 | $70 | 17 min | 20 min |
-| GitHub's runners, measured without the emulator test | | $246 if private, $0 for Quark | 18 min | 28 min |
+| 5 | 87 | $14 | 14 min | 42 min |
+| 6 | 100 | $17 | 11 min | 27 min |
+| 8 | 128 | $21 | 9 min | 15 min |
+| 10 | 150 | $25 | 7 min | 12 min |
+| 12 | 170 | $28 | 7 min | 10 min |
+| 15 | 194 | $32 | 7 min | 10 min |
+| 30 | 227 | $38 | 7 min | 10 min |
+| GitHub's runners with the same tests, when no job waits for one | | $122 if private, $0 for Quark | 8 min | 8 min |
+| GitHub's runners with the tests of those days, measured | | $246 if private, $0 for Quark | 18 min | 28 min |
 
-- **The pilot's 15 machines would be slower than GitHub** for this load. With 20 a run takes about as long, and with 30
-  it is faster.
-- **More than 30 machines gain nothing.** Then the longest job decides the time.
-- **Five machines that always run gain nothing either**, and cost $6 more a day. The agents start a run every seven
-  minutes on average, so idle machines are rarely stopped.
-- **Filling machines up first**, where Kubernetes spreads jobs out, would save 1 to 5%.
+- **Ten to twelve machines are enough** for this load. More of them cost more and gain nothing, because then the longest
+  job decides the time.
+- **A pool that is too small falls behind quickly.** With 10 machines 9 of 10 runs end within 12 minutes, and with 5 the
+  same runs take up to 42.
+- **The rounds paid off more than machines did.** With the job times of round 10 and two jobs on a machine, the same
+  days needed 20 machines and $51 a day for a median of 19 minutes.
+- **Machines that always run gain nothing.** The agents start a run every seven minutes on average, so idle machines are
+  rarely stopped.
 
 ## Several Flutter compilers in one job
 
