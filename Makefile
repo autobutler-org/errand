@@ -114,10 +114,11 @@ validate: deps $(KUBECONFORM) ## validate rendered manifests with kubeconform
 test: deps $(HELM_UNITTEST) ## run the helm-unittest suites in charts/errand/tests
 	$(HELM) unittest $(CHART)
 
-unit: ## test the job report, fork settings and canary scripts
+unit: ## test the job report, fork settings and canary scripts, and the manifest page
 	python3 test/test_report.py
 	python3 test/test_forks.py
 	python3 test/test_canary.py
+	python3 test/test_manifest.py
 
 # promtool comes from the Prometheus image that make e2e runs. Needs Docker, so
 # it is part of e2e and not of check.
