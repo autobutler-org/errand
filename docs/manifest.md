@@ -132,8 +132,9 @@ the job, and the log shows the service's own output.
 
 - An entry is a path from the root of the repository. `*` matches within one directory, and `**` matches any
   number of directories. Quote an entry that starts with `*`.
-- The job does not get a file that is missing from the list. It fails when it needs the file, so the
-  mistake cannot stay hidden. `git` does not report the files that were left out as deleted.
+- The job does not get a file that is missing from the list, and fails when it needs the file. A test that
+  skips itself when a file or a tool is missing still passes, so make such tests fail when `$CI` is set.
+- `git` does not report the files that were left out as deleted.
 - Skipping also needs the same job, image, tools and `env` as in the run that passed. A skipped job counts as
   passed, and links to that run.
 - Only runs for a `change` skip jobs. A push, a tag, a schedule and a run by hand always run everything.
@@ -200,7 +201,7 @@ another event, and `--event tag` needs a tag on the current commit. A laptop run
 ## Quark's test.yml
 
 [`test.yml`](https://github.com/autobutler-org/quark/blob/f47b1b25a/.github/workflows/test.yml) has 525 lines,
-11 jobs and 27 expressions. It becomes three manifests with 189 lines, 9 jobs and no expression. No job has
+11 jobs and 27 expressions. It becomes three manifests with 198 lines, 9 jobs and no expression. No job has
 run yet.
 
 ```yaml
@@ -208,7 +209,8 @@ run yet.
 when: [change, push: main]    # change = a pull request, and again in the merge queue
 
 defaults:                     # every job below starts with these and can replace any of them
-  tools: [go, sqlc@1.32.0, swag@1.16.6, postgres-client@19]    # go takes its version from go.mod
+  # go takes its version from go.mod, and node from .nvmrc. Some Go tests run the server's JavaScript in node.
+  tools: [go, node, sqlc@1.32.0, swag@1.16.6, postgres-client@19]
   cpu: 3.5
   memory: 7Gi
   inputs:                     # the only files a job gets; if none changed since a pass, it is skipped
@@ -222,7 +224,14 @@ defaults:                     # every job below starts with these and can replac
     - internal/**
     - pkg/**
     - data/lensfun/**
-    - lib/router.dart         # internal/server/openapi_test.go reads it
+    # The Go tests also read these files of the app and of the example data.
+    - datalinks/example/data/files/books/**
+    - lib/router.dart
+    - packages/quark_slides/test/fixtures/**
+    - packages/quark_widgets/fonts/GoRegular.ttf
+    - packages/quark_widgets/lib/src/models/photo_markup_text_coverage.dart
+    - packages/quark_widgets/test/fixtures/photo_markup_text_mark.json
+    - web/sodium.js
     - scripts/apply-coverage-ignore.bash
     - scripts/coverage-excluded-packages.txt
     - scripts/backend-race-*
@@ -265,16 +274,17 @@ jobs:
       QUARK_PREVIOUS_BINARY: /tmp/previous/quark
     steps:
       - download the newest release: |
+          cpu=$(uname -m | sed s/aarch64/arm64/)
           mkdir -p /tmp/previous && cd /tmp/previous
           curl -fsS "https://api.github.com/repos/autobutler-org/quark/releases?per_page=30" |
-            jq -r '[.[] | select((.draft or .prerelease) | not)
+            jq -r --arg cpu "$cpu" '[.[] | select((.draft or .prerelease) | not)
                 | {at: .published_at, urls: [.assets[] | select(.state == "uploaded")
-                    | select(.name | test("^quark_(Linux_x86_64\\.tar\\.gz|.*_checksums\\.txt)$"))
+                    | select(.name | test("^quark_(Linux_\($cpu)\\.tar\\.gz|.*_checksums\\.txt)$"))
                     | .browser_download_url]}
                 | select(.urls | length == 2)] | max_by(.at).urls[]' |
             xargs -n 1 curl -fsSLO
           sha256sum --ignore-missing -c quark_*_checksums.txt
-          tar xzf quark_Linux_x86_64.tar.gz quark
+          tar xzf "quark_Linux_$cpu.tar.gz" quark
       - run the cases: make test/multiinstance
 
   api-chaos:
@@ -294,9 +304,6 @@ jobs:
       - make test/chaos/powercut
     keep: [test-results/powercut/]
 ```
-
-`multi-instance` downloads a release for x86-64, so it does not work on a laptop with an ARM processor. With
-`arch: amd64` it would, slowly.
 
 ```yaml
 # .errand/frontend.yaml
@@ -325,7 +332,7 @@ defaults:
     - data/lensfun/timestamp.txt
     - internal/calendar/testdata/recurrence_cases.json
     - scripts/generate_flutter_sbom.dart
-    # The tests read these as well, and today's path filter misses them.
+    # The tests read these as well.
     - android/app/src/main/**
     - ios/**
     - docs/privacy-policy.md
