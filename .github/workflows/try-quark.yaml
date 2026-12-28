@@ -1,0 +1,34 @@
+---
+# Temporary: runs Quark's backend manifest on Linux. Removed before the merge.
+name: try-quark
+
+on:
+  push:
+    branches: [44_run-any-job-of-a-manifest-on-a-laptop]
+
+permissions:
+  contents: read
+
+jobs:
+  quark:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        job: [unit, race/0, race/3, multi-instance, api-chaos, power-cut]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - run: |
+          make build
+          git clone --quiet https://github.com/autobutler-org/quark "$RUNNER_TEMP/quark"
+          errand="$PWD/bin/errand" page="$PWD/docs/manifest.md"
+          cd "$RUNNER_TEMP/quark"
+          git checkout --quiet -B main f47b1b25a
+          mkdir -p .errand
+          awk '/^# .errand\/backend.yaml/ {on=1} /^```$/ {on=0} on' "$page" > .errand/backend.yaml
+          "$errand" run --list
+          "$errand" run ${{ matrix.job }}
