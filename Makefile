@@ -134,9 +134,10 @@ $(UPSTREAM)/Chart.yaml: | $(HELM)
 
 # Renders the CI runner through upstream gha-runner-scale-set and through this
 # chart, then diffs them. The Source comments and values-hash (a hash of each
-# side's own values) are dropped, and diff -B ignores the blank lines that
-# --show-only adds. Any other line is drift to look at.
-DRIFT_RENDER = $(HELM) template errand $(1) -n ci-runners -f $(2) | sed -e '/^\# Source: /d' -e '/actions.github.com\/values-hash: /d'
+# side's own values) are dropped, and so is the command that starts Docker with
+# files/dockerd.sh. diff -B ignores the blank lines that --show-only adds. Any
+# other line is drift to look at.
+DRIFT_RENDER = $(HELM) template errand $(1) -n ci-runners -f $(2) | sed -e '/^\# Source: /d' -e '/actions.github.com\/values-hash: /d' -e '/command: \["sh","-c",/d'
 drift: deps $(UPSTREAM)/Chart.yaml ## diff one runner against upstream gha-runner-scale-set
 	diff -uB <($(call DRIFT_RENDER,$(UPSTREAM),drift/upstream-values.yaml)) \
 	  <($(call DRIFT_RENDER,$(CHART) --show-only templates/runners.yaml --set telemetry.enabled=false --set defaults.dindImage=docker:dind,$(CI_VALUES)))
@@ -144,8 +145,9 @@ drift: deps $(UPSTREAM)/Chart.yaml ## diff one runner against upstream gha-runne
 
 check: lint validate test unit drift ## lint, validate, test and diff against upstream (what CI runs)
 
-e2e: alerts deps ## install on a throwaway kind cluster and run every query and alert test
+e2e: alerts deps ## on throwaway kind clusters, run every query and alert test and a job's Docker
 	HELM="$(CURDIR)/$(HELM)" test/telemetry.bash
+	HELM="$(CURDIR)/$(HELM)" test/docker.bash
 
 stale: ## fail when the newest chart release ships a runner more than 30 days behind
 	scripts/check-runner-age.bash

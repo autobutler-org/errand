@@ -71,7 +71,9 @@ and that is also its runs-on label.
 {{ include "errand.gha-rs.manager_role_binding" $context }}
 ---
 {{- /* Upstream hardcodes docker:dind and dockerd's flags. Replacing them here keeps the vendored file unchanged. */}}
-{{- $set := include "errand.gha-rs.autoscalingrunnerset" $context | replace "image: docker:dind" (printf "image: %s" $r.dindImage) }}
+{{- $start := list "sh" "-c" ($.Files.Get "files/dockerd.sh") "dockerd" | toRawJson | replace "$" "$$" }}
+{{- $set := include "errand.gha-rs.autoscalingrunnerset" $context }}
+{{- $set = regexReplaceAll "(?m)^( *)image: docker:dind$" $set (printf "${1}image: %s\n${1}command: %s" $r.dindImage $start) }}
 {{- with $r.dockerHubMirror }}
 {{- $set = regexReplaceAll "(?m)^( *)- --group=\\$\\(DOCKER_GROUP_GID\\)$" $set (printf "${0}\n${1}- --registry-mirror=%s" .) }}
 {{- end }}
