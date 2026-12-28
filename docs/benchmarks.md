@@ -1157,28 +1157,30 @@ passed:
 | All | 305 | 89 min |
 
 **How many machines that takes.** This is calculated, with the real start times, sides and cancellations of the 414 runs
-that ran tests, the job times of round 18, and three jobs on a machine, at most two of them frontend jobs. A new machine
-takes 150 s, and an idle one stops after ten minutes. For one full run the calculation gives 41 machine minutes, where
-round 18 measured 34 and 35, so its machine time is a little high.
+that ran tests, the job times of rounds 23 and 24, and three jobs on a machine, at most two of them frontend jobs. A new
+machine takes 100 s, and an idle one stops after ten minutes. For one full run the calculation gives 28 machine minutes,
+where those rounds measured 25 and 26, so its machine time is a little high.
 
 | Machines at most | Machine hours a day | Cost a day | Median run | 9 of 10 runs end within |
 |---|---|---|---|---|
-| 5 | 87 | $14 | 14 min | 42 min |
-| 6 | 100 | $17 | 11 min | 27 min |
-| 8 | 128 | $21 | 9 min | 15 min |
-| 10 | 150 | $25 | 7 min | 12 min |
-| 12 | 170 | $28 | 7 min | 10 min |
-| 15 | 194 | $32 | 7 min | 10 min |
-| 30 | 227 | $38 | 7 min | 10 min |
-| GitHub's runners with the same tests, when no job waits for one | | $122 if private, $0 for Quark | 8 min | 8 min |
+| 4 | 69 | $11 | 12 min | 37 min |
+| 5 | 82 | $14 | 9 min | 21 min |
+| 6 | 97 | $16 | 7 min | 14 min |
+| 8 | 124 | $21 | 6 min | 10 min |
+| 10 | 145 | $24 | 5 min | 9 min |
+| 12 | 163 | $27 | 5 min | 8 min |
+| 15 | 182 | $30 | 5 min | 7 min |
+| 30 | 208 | $35 | 5 min | 7 min |
+| GitHub's runners with the tests of round 18, when no job waits for one | | $122 if private, $0 for Quark | 8 min | 8 min |
 | GitHub's runners with the tests of those days, measured | | $246 if private, $0 for Quark | 18 min | 28 min |
 
-- **Ten to twelve machines are enough** for this load. More of them cost more and gain nothing, because then the longest
+- **Eight to ten machines are enough** for this load. More of them cost more and gain little, because then the longest
   job decides the time.
-- **A pool that is too small falls behind quickly.** With 10 machines 9 of 10 runs end within 12 minutes, and with 5 the
-  same runs take up to 42.
+- **A pool that is too small falls behind quickly.** With 10 machines 9 of 10 runs end within 9 minutes, and with 4 the
+  same runs take up to 37.
 - **The rounds paid off more than machines did.** With the job times of round 10 and two jobs on a machine, the same
-  days needed 20 machines and $51 a day for a median of 19 minutes.
+  days needed 20 machines and $51 a day for a median of 19 minutes. With those of round 18 it was 10 machines, $25 and 7
+  minutes.
 - **Machines that always run gain nothing.** The agents start a run every seven minutes on average, so idle machines are
   rarely stopped.
 
