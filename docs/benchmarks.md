@@ -701,6 +701,64 @@ the backend suite is one job.
   a test that reads a 100 MB picture took 196 and 288 s, also on one CPU, and round 14 leaves it out of the race jobs
   ([quark#5787](https://github.com/autobutler-org/quark/pull/5787)).
 
+## Round 14: three jobs on one machine
+
+2026-12-28, 03:14 to 03:53. A machine takes three jobs instead of two, and at most two of them are frontend jobs. Each
+backend job requests 2,400m CPU and 2,800 MiB of memory, and each frontend job 2,400m and 5,000 MiB, where it was 3,500m
+with 5 GiB and 7,500 MiB ([iac#184](https://github.com/autobutler-org/iac/pull/184)). The limits stay the same. Two
+smaller changes: only one of the three backend suite jobs tests the phone's network module, and the race jobs leave out
+a test that reads a 100 MB picture on one goroutine ([quark#5787](https://github.com/autobutler-org/quark/pull/5787)).
+The pool was empty before A, so A started new machines with empty caches, and B and C used what A had left. Runs
+[A](https://github.com/autobutler-org/quark/actions/runs/52215379958),
+[B](https://github.com/autobutler-org/quark/actions/runs/52217545194) and
+[C](https://github.com/autobutler-org/quark/actions/runs/52218802776). Every job passed in all three, with as many tests
+as in round 13.
+
+| Whole run | Round 13 A | Round 13 B | A, empty caches | B | C |
+|---|---|---|---|---|---|
+| Machines used | 9 | 9 | 7 | 7 | 7 |
+| Machine time, a machine with several jobs counted once | 50 min | 60 min | 65 min | 45 min | 39 min |
+| Start to finish | 8.4 min | 11.3 min | 17.0 min | 9.4 min | 10.6 min |
+| Cost of that machine time | $0.14 | $0.17 | $0.18 | $0.13 | $0.11 |
+| Setup, all jobs together | 9 min | 10 min | 16 min | 9 min | 9 min |
+| Tests, all jobs together | 72 min | 89 min | 116 min | 79 min | 71 min |
+
+| Whole job | Round 13 A | Round 13 B | A | B | C |
+|---|---|---|---|---|---|
+| api-chaos | 134 s | 42 s | 124 s | 47 s | 39 s |
+| power-cut | 238 s | 344 s | 269 s | 333 s | 184 s |
+| test-backend-race 1/5 | 392 s | 590 s | 510 s | 307 s | 420 s |
+| test-backend-race 2/5 | 464 s | 485 s | 649 s | 320 s | 394 s |
+| test-backend-race 3/5 | 306 s | 370 s | 759 s | 436 s | 374 s |
+| test-backend-race 4/5 | 308 s | 386 s | 299 s | 259 s | 372 s |
+| test-backend-race 5/5 | 289 s | 353 s | 666 s | 323 s | 182 s |
+| test-backend-suite 1/3 | 232 s | 477 s | 821 s | 416 s | 434 s |
+| test-backend-suite 2/3 | 212 s | 330 s | 403 s | 302 s | 125 s |
+| test-backend-suite 3/3 | 357 s | 327 s | 406 s | 338 s | 169 s |
+| test-multiinstance | 307 s | 213 s | 362 s | 350 s | 212 s |
+| test-frontend, app 1/3 | 328 s | 593 s | 494 s | 416 s | 328 s |
+| test-frontend, app 2/3 | 450 s | 549 s | 733 s | 530 s | 580 s |
+| test-frontend, app 3/3 | 290 s | 261 s | 448 s | 347 s | 392 s |
+| test-frontend, other packages | 143 s | 186 s | 348 s | 168 s | 136 s |
+| test-frontend, quark_widgets 1/2 | 227 s | 159 s | 277 s | 242 s | 173 s |
+| test-frontend, quark_widgets 2/2 | 202 s | 282 s | 325 s | 182 s | 310 s |
+
+- **Three jobs on a machine cost a quarter less.** B and C took 42 machine minutes on average, against 55 in round 13.
+  The jobs did not get slower: added up they took 89 and 80 minutes, against 99 and 81. The run takes about as long, so
+  this stays.
+- **New machines made A six to eight minutes longer.** They took 2.5 minutes to start, and had empty caches. Every
+  backend job compiled Quark first. Its slowest package started after 123 to 403 s, and after 8 to 107 s in C, apart
+  from one job. One machine had three jobs that all compiled. Its CPUs were idle 14% of the time, and those jobs took 11
+  to 14 minutes.
+- **A machine's cache helps the kinds of job it has seen.** In B two backend suite jobs ran on a machine that had only
+  seen a race job, and took 302 and 338 s. In C both met a machine with their own build, and took 125 and 169 s.
+- **One job decided the end of B and C.** App 2/3 took 530 and 580 s because of the two scroll tests, and every other
+  job had ended after 7.8 minutes. Their fix is part of the next round
+  ([quark#5788](https://github.com/autobutler-org/quark/pull/5788)).
+- **ARC started two backend runners too many in A**, and one more machine for them
+  ([#68](https://github.com/autobutler-org/errand/issues/68)).
+- **Memory reached 10.4 of 15.6 GiB**, on a machine with two app jobs and a suite job.
+
 ## A day of agents
 
 What Quark's agents did on GitHub's runners between 2026-12-26 02:08 and 2026-12-28 01:45, and what the same runs would
