@@ -18,7 +18,7 @@ To move a pipeline, follow the [checklist](#checklist). The sections explain eac
 | Two jobs on each machine | 134 to 160 machine minutes a run | 105 to 114 | [round 7] |
 | Three jobs on each machine | 50 and 60 machine minutes a run | 45 and 39 | [round 14] |
 | Caches put on new machines before their first job | 50 machine minutes a run, and 13.2 min from start to finish | 35 and 10.1 min | [round 18] |
-| Images and caches put there while the machine is still closed | 171 s until the first job on new machines | 119 s | [round 21] |
+| Images and caches put there while the machine is still closed | 171 s until the first job on new machines | 108 to 119 s | [round 21], [round 25] |
 | Flutter's last test compile kept on the machine | 186 s for the tests of a frontend job, in the median | 144 s | [round 22] |
 | Code generators in the image | 1,048 s over ten jobs when the cache missed | 6 to 9 s | [round 8] |
 | A copied test database, and cheaper coverage | 2,331 to 2,399 s of suite tests | 1,010 to 1,469 s | [round 10] |
@@ -50,20 +50,28 @@ Then find the limit of each long step:
 | The CPUs are idle and a database is busy | the disk | [Keep the data in memory](#2-fix-the-tests-first) |
 | The CPUs are idle and nothing else is busy | waiting, for a timeout or another program | [Run the tests side by side](#3-split-work-by-what-limits-it) |
 | One test takes most of the step | that test | [Fix it](#2-fix-the-tests-first) |
-| The same job is much slower in one run than in the next | other customers on the same hardware | Read `st` in `top`, or the provider's CPU graph, and run it again |
+| The same job is much slower in one run than in the next | other jobs on the machine, or other customers on the same hardware | See what ran next to it. Read `st` in `top`, and run it again |
 
 - **To see how many CPUs a command keeps busy**, put `time` in front of it and divide `user` plus `sys` by `real`.
   Services in containers are not counted. "Node CPU used" in the [README's queries](../README.md#telemetry) shows a
   whole machine.
-- **Look before you buy.** In [round 6] the CPUs were idle 38 to 82% of the time, and the longest backend job used about
-  a third of its 8 CPUs. A larger machine would not have helped it.
+- **Read the machine's own counters.** A provider's graphs can arrive minutes late, which made Quark's machines look
+  idle while they were full. This prints the CPU seconds that each pod on a node has used so far:
+
+  ```bash
+  kubectl get --raw "/api/v1/nodes/$NODE/proxy/stats/summary" |
+    jq -r '.pods[] | [.podRef.name, ([.containers[].cpu.usageCoreNanoSeconds // 0] | add / 1e9 | round)] | @tsv'
+  ```
+
+- **Test a change on one job first, then on a full run.** One job alone on a machine shows small gains quickly. They can
+  disappear when the machine is full ([rounds 29 and 30]).
 - **Shared CPUs have busy hours.** In the second run of [round 13] other customers took 9 to 16% of the CPU time of six
   machines, and 11 of the 12 jobs on those were slower than in the first run. Machines with CPUs of their own cost 50%
   more an hour at DigitalOcean, which is more than that run lost.
 
 ## 2. Fix the tests first
 
-A faster test saves time on every machine, on laptops too. Six fixes in Quark:
+A faster test saves time on every machine, on laptops too. Some fixes in Quark:
 
 | Problem | Fix | Effect |
 |---|---|---|
@@ -71,7 +79,8 @@ A faster test saves time on every machine, on laptops too. Six fixes in Quark:
 | `-covermode=atomic` counts with counters that all CPUs share | `-covermode=set` | 876 to 714 s for the same suite ([quark#5766]) |
 | `flutter test` compiled the whole app again for each of 987 test files | A script writes files that import about 25 test files each, and runs those | 1,732 to 817 s for the app's tests on GitHub's runners ([quark#5779]) |
 | PostgreSQL waited for the disk | `--tmpfs /var/lib/postgresql` | 13% less in the PostgreSQL tests, 6 to 24% in the race tests ([round 3]) |
-| The race detector slowed down a test that decodes a 200 megapixel picture on one goroutine | Skip that test under `-race`, and keep it in the other run | 430 to 266 s for the longest race job on GitHub's runners ([quark#5780]) |
+| The race detector slowed down 14 tests that work through very large inputs on one goroutine | `go test -race -short`. Those tests skip in short mode, and run in the other run | 144 to 79 s for the job with the slowest of them, alone on a machine ([quark#5833]) |
+| Copying the test database was slow with many tests at once | `STRATEGY = FILE_COPY`, when PostgreSQL keeps its data in memory. On a disk it is slower | 401 to 145 ms a copy with 16 at once, and 3 to 9% off most backend jobs ([quark#5764]) |
 | Six photo tests tried every size, format and effect under the race detector | Run one case of each under `-race`, and all of them in the other run | 147 to 17 s on a laptop ([quark#5808]) |
 
 To find such tests, sort them by time (`go test -json`, `flutter test --reporter json`), then profile the slowest.
@@ -90,6 +99,9 @@ index ([quark#5805]).
   three jobs, the longest took 10 to 12 ([round 6]). After that other jobs ended last, and splitting it further would
   have changed nothing.
 - **Split by measured time.** Keep the seconds of each package in a file and update it when they change.
+- **Stop when the parts are about equal.** Dividing Quark's backend tests more evenly on paper gained nothing in four
+  runs ([round 26]), and equal frontend jobs brought no clear gain either ([rounds 29 and 30]). The jobs next to it
+  matter more: one race job took between 138 and 258 s with the same tests.
 - **Split inside a package that is too large.** `internal/photos` alone took about 11 minutes of the two longest jobs
   ([round 5]). Its tests now take turns by name, and the other packages move as a whole.
 - **Check that every test is in exactly one part.** Otherwise a new package is in none, and nothing says so.
@@ -97,6 +109,9 @@ index ([quark#5805]).
 - **The same is true of its slowest package.** In [round 20] one package took 88 to 94% of the test step in each race
   job, because its tests ran one after another. Side by side (`t.Parallel()` in Go), the tests of two of these packages
   took 40 to 50% less time ([round 23]). The jobs only get shorter once the next package is faster too.
+- **Do not start more programs than the machine has CPUs for.** Running a slow package's tests in up to four processes
+  took a job from 142 to 85 s alone on a machine. With three jobs on each machine the run gained nothing, and tests with
+  fixed time limits failed ([rounds 29 and 30]).
 - **Tests that mostly wait gain on a busy machine too.** Quark's multi-instance tests took 172 s one after another. Two
   at a time, each with a database of its own, they took 94 and 106 s ([round 24]). More at once gains nothing when the
   longest test takes most of that time, and it opens more connections than PostgreSQL allows.
@@ -138,23 +153,30 @@ took another quarter less in [round 14]. A run took about as long each time, on 
 
 ```yaml
 runners:
-  - label: x64-backend
+  - label: x64-frontend                          # about 500 s of CPU time a job
     resources:
-      requests: { cpu: 2400m, memory: 2800Mi }   # three of these fit on 8 CPUs and 16 GB
-      limits: { cpu: 8, memory: 7Gi }            # a job may use every CPU its neighbors leave idle
+      requests: { cpu: 4000m, memory: 5000Mi }
+      limits: { cpu: 8, memory: 9Gi }            # a job may use every CPU its neighbors leave idle
+  - label: x64-backend                           # about 340 s
+    resources:
+      requests: { cpu: 2600m, memory: 2800Mi }   # fits next to one frontend job on 8 CPUs and 16 GB
+      limits: { cpu: 8, memory: 7Gi }
 ```
 
-- **Start with two jobs on a machine, and add one while its CPUs are idle.** With two of Quark's jobs they were idle 28
-  to 67% of the time in [round 13].
-- **Request an equal share of the machine's CPUs**, less what the system's own pods need.
+- **Start with two jobs on a machine, and add one while its CPUs are idle.**
+- **Request CPUs in proportion to the CPU time a job needs.** With equal requests, two heavy jobs met on one machine
+  while another had only jobs that wait. With requests that follow the CPU time, each machine got one frontend and one
+  backend job, and runs were 9 to 15% shorter ([round 28]). Leave out what the system's own pods need.
+- **Do not starve the small jobs.** With 0.4 CPUs a job that mostly waits took 45 s longer. Quark's get 0.8
+  ([round 28]).
 - **Request the memory a job was measured to need.** Jobs can take turns on a CPU, but not in memory. Quark's frontend
   jobs request 5,000 MiB, so at most two of them share a machine, with one backend job next to them. The most that a
   machine used was 10.4 of 15.6 GiB ([round 14]).
 - **Count the containers a job starts.** In 0.3.0 and newer a job's database uses the job's own share of the CPUs and
   counts towards its memory limit, so measure both together. Before, containers were outside all limits, and one job's
   database could slow down its neighbors ([round 19]).
-- **Two or three sizes are enough.** Quark uses one for backend jobs, one for frontend jobs, and one that takes a whole
-  machine.
+- **A few sizes are enough.** Quark uses one for backend jobs, one for frontend jobs, one for small jobs, and one that
+  takes a whole machine.
 - **Watch the longest job.** All jobs added up took 134 to 160 minutes with a machine each, and 169 to 175 with two on a
   machine ([round 7]). With three the sum stayed the same ([round 14]). Once the longest job gets slower, another job on
   each machine still saves money, but the run takes longer.
@@ -202,12 +224,15 @@ env:
 - **A new machine starts with nothing.** A run on seven new machines took 17.0 minutes, and the next two on the same
   machines 9.4 and 10.6 ([round 14]).
 - **Fill new machines before their first job.** An archive of what earlier runs left behind takes 14 to 30 s to download
-  and unpack, for 7.9 GB, and a run on new machines ended three minutes sooner ([round 18]). The chart has no option for
-  it yet ([#50]).
-- **Do it while the machine is still closed.** A new machine takes no jobs for about a minute. A DaemonSet that
-  tolerates every taint can pull the images and fill the caches in that time. Let it use the machine's own address
-  (`hostNetwork`), because pods may need a minute and a half before they reach a private one. The first job then started
-  52 s sooner ([round 20], [round 21]).
+  and unpack, for 7.9 GB, and a run on new machines ended three minutes sooner ([round 18]). Do it in one of the
+  runner's `initContainers`, under a lock, and use a complete copy or none. [`cache.yaml`](../examples/cache.yaml) shows
+  where the cache is. The chart cannot make the archives yet ([#50]).
+- **Do it while the machine is still closed.** A new machine takes no jobs for about a minute. With
+  [`prepare: true`](../README.md#prepare-new-nodes) on a runner, in version 0.3.0 and newer, the chart uses that time to
+  pull the runner's images and run its `initContainers`. The first job then started 54 to 63 s sooner ([round 20],
+  [round 25]).
+- **Make new archives every day.** Machines filled with older ones, which had no Flutter compile, took 66 and 69 minutes
+  for tests that take 50 to 54 on machines in use ([round 25]). With new archives they took 50 and 62 ([round 27]).
 - **Keep the last compile of `flutter test`.** It is in `build/test_cache`, 31 to 104 MB for each kind of job. A small
   test took 11 s with it and 53 s without ([round 22]). It names every source by its full path, so it only helps in a
   checkout at the same place.
@@ -242,16 +267,17 @@ With either:
 ## 8. Size the pool for the busiest hour
 
 Quark's agents start about 220 test runs a day, and up to 32 in an hour. This is what the same runs would need on
-Errand, calculated from their real start times and the jobs of [round 18] ([a day of agents]):
+Errand, calculated from their real start times and the jobs of [round 23] and [round 24] ([a day of agents]):
 
 | Machines at most | Cost a day | Median run | 9 of 10 runs end within |
 |---|---|---|---|
-| 5 | $14 | 14 min | 42 min |
-| 6 | $17 | 11 min | 27 min |
-| 8 | $21 | 9 min | 15 min |
-| 10 | $25 | 7 min | 12 min |
-| 12 | $28 | 7 min | 10 min |
-| 30 | $38 | 7 min | 10 min |
+| 4 | $11 | 12 min | 37 min |
+| 5 | $14 | 9 min | 21 min |
+| 6 | $16 | 7 min | 14 min |
+| 8 | $21 | 6 min | 10 min |
+| 10 | $24 | 5 min | 9 min |
+| 12 | $27 | 5 min | 8 min |
+| 30 | $35 | 5 min | 7 min |
 
 - **Make the jobs faster before you add machines.** With the jobs of [round 10], the same days needed 20 machines and
   $51 a day, and the median run took 19 minutes.
@@ -278,6 +304,8 @@ time from the agent. The numbers are from Quark's test runs over two days ([a da
 - **Skip what a change cannot break.** Of 305 runs that passed, 41% needed both the backend's and the frontend's tests,
   43% only the frontend's, 9% only the backend's, and 7% neither. A run took 89 minutes of job time on average, and a
   full one takes 131.
+- **Choosing single tests by their imports saves less than it seems.** For Quark it would leave out about a quarter of
+  the backend's test time and a fifth of the frontend's ([what a change can affect]).
 - **List every file a test reads, and run everything on `main`.** Some of Quark's Go tests read a font, a route file and
   example books of the app. If the filter leaves one out, a change that breaks them merges.
 - **Cancel runs that a newer push replaced.** That was one in six pull request runs, after 11 minutes in the median.
@@ -355,7 +383,7 @@ Both columns use today's faster tests. With the tests of those two days, GitHub'
 
 ## What Quark does not do
 
-Quark's load test branch follows this guide. Its `main` differs in three places:
+Quark's load test branch follows this guide, and most of its fixes are in `main`. That differs in three places:
 
 - **Its tests run on GitHub's runners**, which are free for a public repository.
 - **All backend jobs share one Go cache, and pull requests save it too.** One for each kind of build would not fit in
@@ -367,6 +395,10 @@ Quark's load test branch follows this guide. Its `main` differs in three places:
 
 Work through it from the top. Change one thing at a time, run it twice, and write down the machine time, the time from
 start to finish, the cost and every failure, as in [benchmarks.md](benchmarks.md).
+
+Compare the old and the new version on the same machines, one after the other. Two machines of the same size are not
+equally fast when their CPUs are shared with other customers. The same code took 25 minutes of machine time in one hour
+and 32 in the next ([round 26]).
 
 - [ ] List the steps of three normal runs with the command in [section 1](#1-find-what-limits-each-job). Note the time
       from start to finish, the job that ends last, and the longest setup step.
@@ -398,7 +430,6 @@ start to finish, the cost and every failure, as in [benchmarks.md](benchmarks.md
 [quark#5768]: https://github.com/autobutler-org/quark/issues/5768
 [quark#5776]: https://github.com/autobutler-org/quark/pull/5776
 [quark#5779]: https://github.com/autobutler-org/quark/pull/5779
-[quark#5780]: https://github.com/autobutler-org/quark/pull/5780
 [quark#5781]: https://github.com/autobutler-org/quark/issues/5781
 [quark#5788]: https://github.com/autobutler-org/quark/pull/5788
 [quark#5797]: https://github.com/autobutler-org/quark/issues/5797
@@ -407,6 +438,7 @@ start to finish, the cost and every failure, as in [benchmarks.md](benchmarks.md
 [quark#5808]: https://github.com/autobutler-org/quark/pull/5808
 [quark#5810]: https://github.com/autobutler-org/quark/issues/5810
 [quark#5812]: https://github.com/autobutler-org/quark/issues/5812
+[quark#5833]: https://github.com/autobutler-org/quark/pull/5833
 [round 0]: benchmarks.md#round-0-errand-before-any-tuning
 [round 1]: benchmarks.md#round-1-split-images
 [round 2]: benchmarks.md#round-2-tools-where-the-setup-actions-look
@@ -432,3 +464,9 @@ start to finish, the cost and every failure, as in [benchmarks.md](benchmarks.md
 [round 22]: benchmarks.md#round-22-flutters-last-compile-stays-on-the-machine
 [round 23]: benchmarks.md#round-23-four-packages-run-their-tests-side-by-side
 [round 24]: benchmarks.md#round-24-tests-that-wait-run-two-at-a-time
+[round 25]: benchmarks.md#round-25-the-chart-prepares-new-machines
+[round 26]: benchmarks.md#round-26-jobs-that-should-be-equally-long
+[round 27]: benchmarks.md#round-27-fresh-caches-on-new-machines
+[round 28]: benchmarks.md#round-28-one-frontend-and-one-backend-job-on-each-machine
+[rounds 29 and 30]: benchmarks.md#rounds-29-and-30-equal-frontend-jobs-and-slow-packages-in-several-processes
+[what a change can affect]: benchmarks.md#what-a-change-can-affect
