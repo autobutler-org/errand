@@ -520,6 +520,65 @@ it used `atomic` ([quark#5766](https://github.com/autobutler-org/quark/pull/5766
 | test-backend-race 4/5 | 22 s | 238 s | 228 s |
 | test-backend-race 5/5 | 23 s | 256 s | 205 s |
 
+## Round 11: smaller images, and no Go setup in the frontend jobs
+
+2026-12-28, 01:29 to 02:13. The jobs run on the images that Quark's `main` builds now
+([quark#5760](https://github.com/autobutler-org/quark/pull/5760)). The frontend image has Go, so its jobs no longer
+install it, and Android's tools are gone. The restore tests have databases of their own. Runs
+[A](https://github.com/autobutler-org/quark/actions/runs/52202588906) and
+[B](https://github.com/autobutler-org/quark/actions/runs/52205555376). Every job passed in both.
+
+| Image | Before | Now |
+|---|---|---|
+| `ci-frontend` | 2,934 MB, downloaded in 56 to 85 s | 1,186 MB, in 33 to 62 s |
+| `ci-backend` | 531 MB, in 19 to 32 s | 531 MB, in 19 to 26 s |
+
+| Whole run | Round 10 A | Round 10 B | A | B | GitHub |
+|---|---|---|---|---|---|
+| Machines used | 8 | 8 | 9 | 9 | |
+| Machine time, a machine with two jobs counted once | 99 min | 96 min | 101 min | 100 min | 106 min |
+| Start to finish | 17.5 min | 18.2 min | 24.6 min | 18.6 min | 16.1 min |
+| Cost of that machine time | $0.28 | $0.27 | $0.28 | $0.28 | $1.27, private |
+| Setup, all jobs together | 22 min | 24 min | 25 min | 28 min | |
+| Tests, all jobs together | 141 min | 143 min | 136 min | 136 min | |
+
+| Whole job | Round 10 A | Round 10 B | A | B | GitHub |
+|---|---|---|---|---|---|
+| api-chaos | 140 s | 98 s | 109 s | 176 s | 68 s |
+| power-cut | 287 s | 427 s | 490 s | 439 s | 183 s |
+| test-backend-race 1/5 | 611 s | 881 s | 841 s | 702 s | 508 s |
+| test-backend-race 2/5 | 927 s | 988 s | 1,047 s | 889 s | 449 s |
+| test-backend-race 3/5 | 634 s | 717 s | 247 s | 527 s | 392 s |
+| test-backend-race 4/5 | 537 s | 582 s, failed | 622 s | 529 s | 328 s |
+| test-backend-race 5/5 | 614 s | 549 s | 462 s | 451 s | 316 s |
+| test-backend-suite 1/3 | 574 s | 601 s | 705 s | 605 s |  |
+| test-backend-suite 2/3 | 557 s | 410 s | 629 s | 516 s |  |
+| test-backend-suite 3/3 | 556 s | 297 s | 578 s | 681 s |  |
+| test-multiinstance | 440 s | 243 s | 343 s | 445 s | 227 s |
+| test-frontend, app 1/3 | 949 s | 972 s | 832 s | 976 s | 614 s |
+| test-frontend, app 2/3 | 888 s | 928 s | 893 s | 652 s | 737 s |
+| test-frontend, app 3/3 | 628 s | 973 s | 954 s | 987 s | 715 s |
+| test-frontend, other packages | 374 s | 303 s | 301 s | 306 s | 274 s |
+| test-frontend, quark_widgets 1/2 | 595 s | 672 s | 386 s | 518 s | 382 s |
+| test-frontend, quark_widgets 2/2 | 415 s | 371 s | 230 s | 446 s | 376 s |
+
+- **The run did not get faster.** Installing Go had taken 175 to 191 s over the six frontend jobs. But GitHub had
+  deleted Flutter's package cache, and setting up Flutter, downloading its packages and saving them again took 345 and
+  490 s, against 182 and 178 s in round 10.
+- **GitHub deleted the Go cache during the run.** In A, `api-chaos`, race 5/5 and race 1/5 each saved the same entry,
+  which only works when it does not exist. The caches of Quark's `main` alone take 10.3 GB. No backend job of A found a
+  Go cache. In B three race jobs found the one that `api-chaos` had just saved, which has no race build.
+- **A started from zero machines.** The first job waited 213 s for one. Two of the jobs behind it fit on that machine,
+  and the others waited 125 to 188 s more. In B 11 of 17 began within 18 s.
+- **Every run ends a minute or more late.** The job that sums up the results starts 50 s later than it could, because of
+  a bug in ARC ([#63](https://github.com/autobutler-org/errand/issues/63)). The runs of rounds 7 to 10 ended 63 to 69 s
+  after their last real job. In this round it was 108 and 98 s, because that job also had to download the image.
+- **One checkout in each run took about three minutes**, where the others take 5 s. That happened to 6 of 384 checkouts
+  in all rounds, and to 7 of 2,175 on GitHub's runners. `git fetch` gets no data for that long
+  ([quark#5781](https://github.com/autobutler-org/quark/issues/5781)).
+- **A run costs more than its jobs.** The machines existed for 179 minutes during B, and 106 of those had a job. The rest
+  is starting, and waiting ten minutes for more work.
+
 ## A day of agents
 
 What Quark's agents did on GitHub's runners between 2026-12-26 02:08 and 2026-12-28 01:45, and what the same runs would
