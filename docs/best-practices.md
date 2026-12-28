@@ -12,6 +12,7 @@ To move a pipeline, follow the [checklist](#checklist). The sections explain eac
 
 | What changed | Before | After | Measured in |
 |---|---|---|---|
+| Caches on the machines' disks | 100 machine minutes a run | 81 with empty disks, 68 in the next run | [round 12] |
 | Two jobs on each machine | 134 to 160 machine minutes a run | 105 to 114 | [round 7] |
 | Code generators in the image | 1,048 s over ten jobs when the cache missed | 6 to 9 s | [round 8] |
 | A copied test database, and cheaper coverage | 2,331 to 2,399 s of suite tests | 1,010 to 1,469 s | [round 10] |
@@ -95,7 +96,8 @@ Quark's race tests take about 47 minutes in all. With 80 seconds of setup:
 | 10 | 6.1 min | 61 min |
 | 20 | 3.7 min | 74 min |
 
-Shorten the setup before you add jobs. Stop when another job ends last.
+Shorten the setup before you add jobs. [Caches on the disks](#7-make-caches-hit) brought it down to 36 seconds a job
+([round 12]). Stop when another job ends last.
 
 ## 5. Put small jobs on the same machine
 
@@ -136,6 +138,29 @@ runners:
 
 ## 7. Make caches hit
 
+**Keep caches on the machines' disks.** The chart's [`cache` option](../README.md#node-local-cache), in 0.3.0 and newer,
+gives each machine a directory that all its jobs share. Nothing is packed or sent. Setup took 10 to 13 minutes for all
+17 jobs, against 25 to 28 with GitHub's cache ([round 12]).
+
+```yaml
+env:
+  GOCACHE: /cache/go-build
+  GOMODCACHE: /cache/go-mod
+  PUB_CACHE: /cache/pub
+  GOFLAGS: -count=1   # see below
+```
+
+- **Run every test anyway.** Go keeps test results in `GOCACHE` too. It does not run a package's tests again if they
+  passed on that machine and nothing it knows about has changed, and it does not know about the database. `-count=1`
+  turns that off.
+- **A machine only has what its own jobs left there.** Two race jobs met a machine that had run one before, and their
+  slowest package started after 15 seconds. For two others it took 203 ([round 12]). A new machine starts with nothing,
+  so machines that stay busy gain the most.
+- **Every job on a label can change what the next one reads.** Give jobs that build releases a label and machines of
+  their own, as the [README](../README.md#node-local-cache) describes.
+
+What stays in GitHub's cache:
+
 - **Check that entries survive.** GitHub keeps
   [10 GB for each repository](https://docs.github.com/en/actions/reference/workflows-and-actions/dependency-caching#usage-limits-and-eviction-policy)
   and deletes entries beyond that. Quark needs more, and lost its Go cache within 23 minutes ([round 2]). In [round 11]
@@ -150,6 +175,9 @@ runners:
   their slowest package could start, against 14 to 24 with the right cache ([round 10]).
 - **Save on `main` only.** What a pull request saves can only be read by that pull request, and it pushes out entries
   that everyone needs. Saving also takes time, up to 131 s a job ([round 2]).
+
+With either:
+
 - **Keep results, not only downloads.** Before the first test, Flutter compiles libraries that Quark's app needs. With
   those 32 MB cached, the first test starts after 46 s, where it took 148 to 151 s ([quark#5776]). `npm ci` took 31 s
   with every package on disk, because one package compiles itself ([larder]).
@@ -179,7 +207,8 @@ Errand, calculated from their real start times ([a day of agents]):
 - **Avoid a first job that everything waits for.** With no machine running, Quark's first job waited 213 s for one. The
   17 jobs behind it then waited 125 to 188 s for theirs ([round 11]).
 - **Run jobs that only decide or sum up where a runner is always ready.** On Errand such a job waits about 60 s when it
-  starts because another one ended, a bug in ARC ([#63]). The same jobs wait 6 to 7 s for GitHub's runners.
+  starts because another one ended, a bug in ARC ([#63]). On GitHub's runners it waits 6 to 18 s. With that, Quark's
+  runs ended 10 seconds after their last real job, against 98 and 108 before ([round 12]).
 - **Compare CPUs by the cost of a run.** AMD machines cost 17% more an hour than the regular ones and needed about a
   fifth less machine time ([round 4]).
 
@@ -280,7 +309,8 @@ start to finish, the cost and every failure, as in [benchmarks.md](benchmarks.md
       [section 10](#10-make-tests-ready-for-another-machine).
 - [ ] Sort the tests by time and fix the slowest five.
 - [ ] Build an image for each kind of job. The setup steps should take seconds and download nothing that is in it.
-- [ ] Read the cache usage. Stay under the limit, use one key for each kind of build, and save on `main` only.
+- [ ] Keep caches on the machines' disks, and make sure that every test still runs. For what stays in GitHub's cache,
+      read the usage, use one key for each kind of build, and save on `main` only.
 - [ ] Note the most memory and the CPUs that each job uses. Set `requests` so that two jobs share a machine.
 - [ ] Split the job that ends last, until another one does.
 - [ ] Move jobs that only decide or sum up to a runner that is always ready.
@@ -312,3 +342,4 @@ start to finish, the cost and every failure, as in [benchmarks.md](benchmarks.md
 [round 9]: benchmarks.md#round-9-less-setup-before-the-tests
 [round 10]: benchmarks.md#round-10-copied-test-databases-and-coverage-without-atomic-counters
 [round 11]: benchmarks.md#round-11-smaller-images-and-no-go-setup-in-the-frontend-jobs
+[round 12]: benchmarks.md#round-12-caches-on-the-machines-disks-and-small-jobs-on-githubs-runners
