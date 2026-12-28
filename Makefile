@@ -104,12 +104,13 @@ template: deps ## render the chart with the CI values to stdout
 
 # ARC's CRDs come from the pinned catalog commit, so they are validated, not
 # skipped. A kind with no schema anywhere fails rather than slipping through.
+# One kubeconform with one worker downloads each schema once. GitHub refuses some
+# of the downloads when there are many.
 validate: deps $(KUBECONFORM) ## validate rendered manifests with kubeconform
-	for values in $(CI_VALUES) $(EXAMPLE_VALUES); do \
-	  $(HELM) template errand $(CHART) -f $$values | $(KUBECONFORM) -strict -summary \
+	for values in $(CI_VALUES) $(EXAMPLE_VALUES); do $(HELM) template errand $(CHART) -f $$values; done \
+	  | $(KUBECONFORM) -strict -summary -n 1 \
 	    -schema-location default \
-	    -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/$(CRDS_CATALOG_REF)/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json'; \
-	done
+	    -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/$(CRDS_CATALOG_REF)/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json'
 
 test: deps $(HELM_UNITTEST) ## run the helm-unittest suites in charts/errand/tests
 	$(HELM) unittest $(CHART)
