@@ -459,6 +459,67 @@ longer depend on GitHub's cache for them. Runs [A](https://github.com/autobutler
 - **A started from zero machines**, and half of its jobs waited over two and a half minutes. B started on warm ones, but
   needed four more, and seven jobs waited over three minutes for them.
 
+## Round 10: copied test databases, and coverage without atomic counters
+
+2026-12-28, 00:38 to 01:15. Each backend test copies one migrated database, where it used to run 104 migrations
+([quark#5764](https://github.com/autobutler-org/quark/pull/5764)). The suite counts coverage with `-covermode=set`, where
+it used `atomic` ([quark#5766](https://github.com/autobutler-org/quark/pull/5766)). Runs
+[A](https://github.com/autobutler-org/quark/actions/runs/52196405211) and
+[B](https://github.com/autobutler-org/quark/actions/runs/52198601520).
+
+| Whole run | Round 9 A | Round 9 B | A | B | GitHub |
+|---|---|---|---|---|---|
+| Machines used | 9 | 9 | 8 | 8 | |
+| Machine time, a machine with two jobs counted once | 92 min | 107 min | 99 min | 96 min | 106 min |
+| Start to finish | 25.2 min | 19.6 min | 17.5 min | 18.2 min | 16.1 min |
+| Cost of that machine time | $0.26 | $0.30 | $0.28 | $0.27 | $1.27, private |
+| Setup, all jobs together | 26 min | 28 min | 22 min | 24 min | |
+| Tests, all jobs together | 122 min | 147 min | 141 min | 143 min | |
+
+| Whole job | Round 9 A | Round 9 B | A | B | GitHub |
+|---|---|---|---|---|---|
+| api-chaos | 170 s | 197 s | 140 s | 98 s | 68 s |
+| power-cut | 522 s | 377 s | 287 s | 427 s | 183 s |
+| test-backend-race 1/5 | 702 s | 692 s | 611 s | 881 s | 508 s |
+| test-backend-race 2/5 | 1,081 s | 895 s | 927 s | 988 s | 449 s |
+| test-backend-race 3/5 | 620 s | 452 s | 634 s | 717 s | 392 s |
+| test-backend-race 4/5 | 563 s | 680 s | 537 s | 582 s, failed | 328 s |
+| test-backend-race 5/5 | 714 s | 481 s | 614 s | 549 s | 316 s |
+| test-backend-suite 1/3 | 957 s | 1,016 s | 574 s | 601 s |  |
+| test-backend-suite 2/3 | 904 s | 875 s | 557 s | 410 s |  |
+| test-backend-suite 3/3 | 826 s | 843 s | 556 s | 297 s |  |
+| test-multiinstance | 324 s | 361 s | 440 s | 243 s | 227 s |
+| test-frontend, app 1/3 | 136 s, failed | 801 s | 949 s | 972 s | 614 s |
+| test-frontend, app 2/3 | 108 s, failed | 682 s | 888 s | 928 s | 737 s |
+| test-frontend, app 3/3 | 111 s, failed | 850 s | 628 s | 973 s | 715 s |
+| test-frontend, other packages | 211 s, failed | 413 s | 374 s | 303 s | 274 s |
+| test-frontend, quark_widgets 1/2 | 352 s | 371 s | 595 s | 672 s | 382 s |
+| test-frontend, quark_widgets 2/2 | 569 s | 473 s | 415 s | 371 s | 376 s |
+
+- **The suite's tests take about half as long:** 1,469 and 1,010 s over its three jobs, against 2,331 and 2,399 s. This
+  round does not tell the two changes apart. On GitHub's runners the databases alone took the whole suite job from 876
+  to 520 s, and the coverage setting alone took it to 714 s.
+- **The race tests also take half as long, but their jobs do not.** Their packages' own times add up to 5,114 and
+  5,981 s, against 10,971 s in round 9's B. The test steps of the five jobs still took 2,834 and 3,200 s, against 2,613 s.
+- **The time went into compiling, because of the Go cache.** The last table shows how long each race job ran before its
+  slowest package could start. In round 9's B the cache held a build with the race detector. After that, GitHub deleted
+  the cache, because Quark's caches had grown past the 10 GB that a repository may keep. All backend jobs share one cache
+  key, and the first job to finish saves it. In A that was `api-chaos`, the shortest one, which builds without the race
+  detector, so B could not use its cache either.
+- **GitHub's runners lose time the same way:** 78 to 155 s in each race job, in three runs of that day.
+- **The frontend tests did not get faster:** 3,398 and 3,789 s, against 3,068 s in round 9's B. They are now the largest
+  part of a run, and [quark#5770](https://github.com/autobutler-org/quark/issues/5770) is about them.
+- **Failure in B:** a test looked for leftovers of a restored backup in the database that all tests share, while another
+  package was restoring one. The restore tests now have databases of their own, in quark#5764.
+
+| Before the slowest package starts | Round 9 B, race build cached | A, no cache | B, cache without race build |
+|---|---|---|---|
+| test-backend-race 1/5 | 15 s | 278 s | 400 s |
+| test-backend-race 2/5 | 14 s | 217 s | 226 s |
+| test-backend-race 3/5 | 24 s | 224 s | 306 s |
+| test-backend-race 4/5 | 22 s | 238 s | 228 s |
+| test-backend-race 5/5 | 23 s | 256 s | 205 s |
+
 ## Several Flutter compilers in one job
 
 2026-12-27, 08:07 to 08:41, while round 0 was finishing. Quark branch `5548_errand-parts-2`, which adds
