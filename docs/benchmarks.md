@@ -1110,9 +1110,9 @@ as in round 22. Runs [A](https://github.com/autobutler-org/quark/actions/runs/52
 ## Round 24: tests that wait run two at a time
 
 07:29 to 07:41. `test-multiinstance` starts several copies of Quark on one database and mostly waits, for example until
-a stopped copy's work is free again. It took 203 to 210 s in all six runs of rounds 21 to 23. Its tests now run two at
-a time, each with a database of its own ([quark#5815](https://github.com/autobutler-org/quark/issues/5815)). The rest
-is as in round 23. Runs [A](https://github.com/autobutler-org/quark/actions/runs/52248267555) and
+a stopped copy's work is free again. It took 203 to 210 s in all six runs of rounds 21 to 23. Its tests now run two at a
+time, each with a database of its own ([quark#5815](https://github.com/autobutler-org/quark/issues/5815)). The rest is
+as in round 23. Runs [A](https://github.com/autobutler-org/quark/actions/runs/52248267555) and
 [B](https://github.com/autobutler-org/quark/actions/runs/52249207654). All jobs passed.
 
 | Whole run | Round 23 A | Round 23 B | A | B |
@@ -1132,6 +1132,66 @@ is as in round 23. Runs [A](https://github.com/autobutler-org/quark/actions/runs
   sooner, which counts when several runs share the machines.
 - **A had six machines.** The seventh had been idle for ten minutes and was stopped, and a trial held one place on
   another. Two jobs of A waited 59 and 138 s for a place.
+
+## Round 25: the chart prepares new machines
+
+07:55 to 08:15. In round 21 a DaemonSet made by hand prepared the new machines. Now the chart does it, with
+`prepare: true` on both runners ([#73](https://github.com/autobutler-org/errand/issues/73)). While a new machine is
+still closed, the chart pulls the runner's images there and runs the runner's init containers, which fill the caches.
+The tests are those of round 24. Runs [A](https://github.com/autobutler-org/quark/actions/runs/52251983900) and
+[B](https://github.com/autobutler-org/quark/actions/runs/52253508192), each on seven machines that had not existed
+before. The same test failed in both.
+
+| Whole run | Round 18 A, new machines | Round 21 A, prepared by hand | A | B |
+|---|---|---|---|---|
+| Machines used | 7 | 7 | 7 | 7 |
+| Machine time, a machine with several jobs counted once | 35 min | 27 min | 31 min | 32 min |
+| Start to finish | 10.1 min | 7.3 min | 7.8 min | 8.0 min |
+| First test job started after | 179 s | 119 s | 108 s | 117 s |
+| Cost of that machine time | $0.10 | $0.07 | $0.09 | $0.09 |
+| Tests, all jobs together | 71 min | 54 min | 66 min | 69 min |
+
+- **The chart is as quick as the DaemonSet made by hand.** The machines joined 53 to 62 s after the run was created, and
+  took jobs 32 to 54 s later. Their images and caches were complete 9 to 36 s after that.
+- **Old caches cost what the early start gained.** The machines were filled with the caches of round 17, which do not
+  have Flutter's last compile (round 22). All eight frontend jobs compiled everything again, and their tests took 30
+  instead of 22 minutes. The backend jobs on the same machines got less CPU time for it. New caches need to be packed
+  every day ([#50](https://github.com/autobutler-org/errand/issues/50)).
+- **The test that failed had a time limit.** It allows a database query 250 ms. On these busy machines correct queries
+  took 317 to 473 ms. It now counts the pages that a query reads, which are the same on any machine
+  ([quark#5824](https://github.com/autobutler-org/quark/pull/5824)).
+
+## Round 26: jobs that should be equally long
+
+08:15 to 08:46. The tests of two more packages, `internal/files` and `pkg/backup`, are divided over the race jobs one by
+one. The weights of the other packages come from the last rounds, and the app's test files are dealt so that its five
+jobs should take the same time. All runs used the seven machines of round 25 B. Runs
+[A](https://github.com/autobutler-org/quark/actions/runs/52254930152),
+[B](https://github.com/autobutler-org/quark/actions/runs/52255925706) and
+[D](https://github.com/autobutler-org/quark/actions/runs/52258714250) have the new division. Run
+[C](https://github.com/autobutler-org/quark/actions/runs/52257540518) has the old one, with the same code as round 24.
+
+| Whole run | Round 24 A, old | Round 24 B, old | A | B | C, old | D |
+|---|---|---|---|---|---|---|
+| Machines used | 6 | 7 | 7 | 7 | 7 | 7 |
+| Machine time, a machine with several jobs counted once | 26 min | 25 min | 33 min | 32 min | 32 min | 26 min |
+| Start to finish | 5.8 min | 4.5 min | 6.1 min | 6.3 min | 6.7 min | 5.6 min |
+| Cost of that machine time | $0.07 | $0.07 | $0.09 | $0.09 | $0.09 | $0.07 |
+| Tests, all jobs together | 54 min | 50 min | 68 min | 65 min | 65 min | 58 min |
+| CPU time that went to other customers, by DigitalOcean's figures | 0 to 1% | 0% | 0 to 4% | 1 to 11% | 1 to 6% | 0 to 1% |
+| App jobs, shortest to longest | 108 to 256 s | 140 to 228 s | 209 to 322 s | 191 to 278 s | 207 to 299 s | 121 to 298 s |
+
+- **The new division gained nothing that these runs can show.** The app's jobs were no closer together than before, and
+  which jobs share a machine changes a job's time by more than the division does. One race job took 138, 258 and 217 s
+  with the same tests. The division stays out of Quark.
+- **The machines were slower than in round 24.** C has round 24's code and took 32 machine minutes instead of 25 and 26.
+  They share their CPUs with other customers, who used some of the time in A, B and C. A comparison needs both versions
+  on the same machines, one after the other. Without C, this round would have looked like a step back.
+- **Another order found another weak test.** With the new deal, the same job of the app's tests failed in all three
+  runs. A video player from one test was still being closed during the next one
+  ([quark#5829](https://github.com/autobutler-org/quark/pull/5829)).
+- **Two tests with a time limit failed.** The query of round 25 took 267 to 358 ms in B and C. In B a document preview
+  that normally takes 2 s passed its limit of 30 s.
 
 ## A day of agents
 
