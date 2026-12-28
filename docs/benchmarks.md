@@ -823,6 +823,88 @@ the same fixes.
   6 to 16 s on Errand. It now counts its statements instead
   ([quark#5804](https://github.com/autobutler-org/quark/pull/5804)), and C has that change.
 
+## Round 16: the first tries at filling new machines
+
+2026-12-28, 04:42 to 05:06. Before its first job starts, a new machine downloads what round 15's machines had in their
+caches ([iac#185](https://github.com/autobutler-org/iac/pull/185)): 91,393 files with 6.3 GB, in six archives with 1.95
+GiB, from a bucket in the machines' region. The tests are those of round 15. It did not work yet, and round 18 repeats
+it with these problems fixed.
+
+- **In the [first run](https://github.com/autobutler-org/quark/actions/runs/52226163367) no job started.**
+  DigitalOcean's DNS gives buckets of the same region a private address, and the chart's network policy blocks those.
+  Every machine would have waited about 15 minutes for its downloads, so the run was canceled after five. The pilot now
+  allows that address, and gives up on a bucket after seconds
+  ([iac#186](https://github.com/autobutler-org/iac/pull/186)).
+- **In the [second run](https://github.com/autobutler-org/quark/actions/runs/52227394767) one of six machines filled its
+  cache, and its three jobs failed.** The archives held only files, so `tar` made the folders itself, as root. The jobs
+  run as another user and could not write to them.
+- **The other five machines started with empty caches.** The six archives are unpacked at the same time, two of them
+  made the same folder at the same moment, and `tar` calls that an error. The step then uses nothing, as intended.
+  Archives that hold their folders avoid both problems ([iac#187](https://github.com/autobutler-org/iac/pull/187)).
+- **One machine could not reach the bucket in its first seconds.** Five connections timed out there. Later ones all
+  worked, so each download now tries more often.
+- **A frontend job failed on a machine with an empty cache.** Two jobs fetched the same Dart package from git into the
+  folder they share, and `pub` does not expect that. The download now holds a lock.
+- **Empty caches cost as much as in round 15.** The second run took 13.4 minutes and round 15 C 13.2. Its first job
+  started after 223 s. The cluster took a minute longer than usual to ask for machines, because the old ones had just
+  been deleted, and the failed downloads took 20 s.
+
+With the repaired archives, the step takes 10 s on a machine of the pilot. Go then compiles and links the tests of three
+packages with the race detector in 16 s, and in 105 s with an empty cache.
+
+## Round 17: tests divided more evenly
+
+2026-12-28, 05:07 to 05:27. The tests are those of round 16. The app's tests run in five jobs instead of three, and the
+weights that divide all tests over their jobs come from the latest rounds. A and B ran on the six machines of round 16
+and a new one. Runs [A](https://github.com/autobutler-org/quark/actions/runs/52229064605) and
+[B](https://github.com/autobutler-org/quark/actions/runs/52230281374). All jobs passed.
+
+The last column is [one run](https://github.com/autobutler-org/quark/actions/runs/52226607291) on GitHub's runners with
+the same fixes and weights, and with three app jobs.
+
+| Whole run | Round 15 A | Round 15 B | A | B | GitHub, same fixes |
+|---|---|---|---|---|---|
+| Machines used | 7 | 7 | 7 | 7 | |
+| Machine time, a machine with several jobs counted once | 41 min | 41 min | 44 min | 44 min | 61 min |
+| Start to finish | 10.6 min | 9.0 min | 9.2 min | 10.0 min | 9.7 min |
+| Cost of that machine time | $0.11 | $0.11 | $0.12 | $0.12 | $0.82, private |
+| Setup, all jobs together | 6 min | 10 min | 8 min | 15 min | |
+| Tests, all jobs together | 76 min | 76 min | 88 min | 80 min | |
+
+| Whole job | A | B | GitHub, same fixes |
+|---|---|---|---|
+| api-chaos | 68 s | 47 s | 87 s |
+| power-cut | 351 s | 229 s | 195 s |
+| test-backend-race 1/5 | 433 s | 439 s | 257 s |
+| test-backend-race 2/5 | 287 s | 410 s | 220 s |
+| test-backend-race 3/5 | 288 s | 273 s | 190 s |
+| test-backend-race 4/5 | 305 s | 235 s | 223 s |
+| test-backend-race 5/5 | 377 s | 186 s | 283 s |
+| test-backend-suite 1/3 | 519 s | 378 s | 548 s, all three |
+| test-backend-suite 2/3 | 236 s | 329 s | |
+| test-backend-suite 3/3 | 284 s | 365 s | |
+| test-multiinstance | 255 s | 388 s | 248 s |
+| test-frontend, app 1/5 | 431 s | 238 s | 272 s, a third of the tests |
+| test-frontend, app 2/5 | 366 s | 259 s | 268 s, a third of the tests |
+| test-frontend, app 3/5 | 355 s | 560 s | 353 s, a third of the tests |
+| test-frontend, app 4/5 | 255 s | 403 s | |
+| test-frontend, app 5/5 | 282 s | 212 s | |
+| test-frontend, other packages | 176 s | 323 s | 166 s |
+| test-frontend, quark_widgets 1/2 | 326 s | 216 s | 174 s |
+| test-frontend, quark_widgets 2/2 | 183 s | 225 s | 146 s |
+
+- **More even jobs did not make the run end sooner.** They did become more even on GitHub's runners, where the race jobs
+  took 190 to 283 s, and 215 to 440 s in round 15. On Errand the same job can take twice as long in one run as in the
+  other, because it depends on what the machine has cached and on the jobs next to it.
+- **One checkout took 411 s in B.** The job app 3/5 waited that long for `git fetch`, which takes 4 s in the median. The
+  run would otherwise have ended after 8.2 minutes. It happened in 4 of the 314 checkouts since round 10.
+- **19 jobs need a seventh machine.** Three jobs fit on a machine, so six machines hold 18. In A the last job waited
+  207 s for a new machine, and then had it to itself for 282 s.
+- **The caches decided more than the weights.** In B four of the five app jobs found the output of Flutter's build
+  hooks, and their first test started 50 to 66 s after the packages were there. The fifth did not, and took 217 s. The
+  slowest package of the race jobs started after 17 to 26 s on machines that had compiled with the race detector
+  before, and after 234 and 243 s on the one that had not.
+
 ## A day of agents
 
 What Quark's agents did on GitHub's runners between 2026-12-26 02:08 and 2026-12-28 01:45, and what the same runs would
