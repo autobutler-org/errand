@@ -12,6 +12,7 @@ To move a pipeline, follow the [checklist](#checklist). The sections explain eac
 
 | What changed | Before | After | Measured in |
 |---|---|---|---|
+| Eleven fixes to tests and their setup | 106 min of jobs, and 16.1 min from start to finish, on GitHub's runners | 62 and 8.0 min | [round 15] |
 | Caches on the machines' disks | 100 machine minutes a run | 81 with empty disks, 68 in the next run | [round 12] |
 | 25 Flutter test files in one compile | 30 min in the app's three jobs | 18 and 23 min | [round 13] |
 | Two jobs on each machine | 134 to 160 machine minutes a run | 105 to 114 | [round 7] |
@@ -58,7 +59,7 @@ Then find the limit of each long step:
 
 ## 2. Fix the tests first
 
-A faster test saves time on every machine, on laptops too. Five fixes in Quark:
+A faster test saves time on every machine, on laptops too. Six fixes in Quark:
 
 | Problem | Fix | Effect |
 |---|---|---|
@@ -67,8 +68,14 @@ A faster test saves time on every machine, on laptops too. Five fixes in Quark:
 | `flutter test` compiled the whole app again for each of 987 test files | A script writes files that import about 25 test files each, and runs those | 1,732 to 817 s for the app's tests on GitHub's runners ([quark#5779]) |
 | PostgreSQL waited for the disk | `--tmpfs /var/lib/postgresql` | 13% less in the PostgreSQL tests, 6 to 24% in the race tests ([round 3]) |
 | The race detector slowed down a test that decodes a 200 megapixel picture on one goroutine | Skip that test under `-race`, and keep it in the other run | 430 to 266 s for the longest race job on GitHub's runners ([quark#5780]) |
+| Six photo tests tried every size, format and effect under the race detector | Run one case of each under `-race`, and all of them in the other run | 147 to 17 s on a laptop ([quark#5808]) |
 
 To find such tests, sort them by time (`go test -json`, `flutter test --reporter json`), then profile the slowest.
+
+**A slow test can point at slow code.** Two tests that scroll through 2,000 photos took minutes, because the app built
+every tile on the screen again in almost every frame. Now it does not, and scrolling is cheaper for its users too
+([quark#5788]). A test that looks up 100,000 hashes showed a query that read the whole table where it could have used an
+index ([quark#5805]).
 
 ## 3. Split work by what limits it
 
@@ -165,8 +172,14 @@ env:
 - **Run every test anyway.** Go keeps test results in `GOCACHE` too. It does not run a package's tests again if they
   passed on that machine and nothing it knows about has changed, and it does not know about the database. `-count=1`
   turns that off.
+- **Check that a tool expects other jobs in its folder.** Go does. Dart's `pub` fails when two jobs fetch the same
+  package from git at the same moment ([round 16]). A lock around that step avoids it:
+  `flock /cache/pub.lock flutter pub get`.
 - **A machine only has what its own jobs left there.** Two suite jobs took 125 and 169 s on machines that had run one
   before, and 302 and 338 s on a machine that had not ([round 14]).
+- **A change of dependencies empties a cache that is kept for each set of them.** The app's first test started after 62
+  s where a machine had the output of Flutter's build hooks for the current packages, and after 205 to 287 s where it
+  had only older ones ([round 15]).
 - **A new machine starts with nothing.** A run on seven new machines took 17.0 minutes, and the next two on the same
   machines 9.4 and 10.6 ([round 14]). Machines that stay busy gain the most.
 - **Every job on a label can change what the next one reads.** Give jobs that build releases a label and machines of
@@ -267,12 +280,13 @@ Moving to machines with more or slower CPUs finds tests that only passed by luck
 | What failed | Why | What to do |
 |---|---|---|
 | PostgreSQL ran out of lock space | 8 CPUs run twice as many test packages at once as 4 | Raise `max_locks_per_transaction` ([round 4]) |
-| Tests with short time limits | Slower cores, or a busy neighbor | Count the work the test does, and keep a time limit only to stop a hang ([round 0]) |
-| Tests that expect "just now", when 25 test files share a process | The file took the time when it was loaded, and its tests ran more than a minute later | Take the time inside each test ([quark#5797]) |
+| Tests with short time limits | Slower cores, or a busy neighbor | Count the work the test does, such as its database statements, and keep a time limit only to stop a hang ([round 0], [quark#5804]) |
+| Tests that expect "just now", when 25 test files share a process | The file took the time when it was loaded, and its tests ran more than a minute later | Take the time inside each test. To find them all, run the suite once with a minute's wait before every test ([quark#5797]) |
 | A test that counted leftovers in a shared database | Another package used the database at the same moment | Give the test a database of its own ([round 10]) |
 | A test that a name does not appear in random bytes | Now and then they spell it by chance | Use a name they cannot spell, such as one with letters that hex does not have ([round 8]) |
 | A limit on heap memory | A busy machine collects garbage later | Count the bytes that the code allocates ([round 8]) |
 | Every test of a job, before it began | The site with the test files timed out five times | Cache them, and retry ([round 7]) |
+| Nothing, but no job started | Machines that fill their caches from a DigitalOcean bucket waited for a private address, which the chart's network policy blocks | [Allow the address](../README.md#network-policy), and give every download a time limit ([round 16]) |
 | Nothing, but one checkout in 60 took three minutes | `git fetch` got no data, on GitHub's runners too | Set `GIT_HTTP_LOW_SPEED_LIMIT: 1000` and `GIT_HTTP_LOW_SPEED_TIME: 20`, and the checkout tries again ([round 11], [quark#5781]) |
 
 **Look for tests that skip themselves.** Some of Quark's tests skip when `restic`, `zbarimg` or `exiftool` is missing,
@@ -345,7 +359,11 @@ start to finish, the cost and every failure, as in [benchmarks.md](benchmarks.md
 [quark#5779]: https://github.com/autobutler-org/quark/pull/5779
 [quark#5780]: https://github.com/autobutler-org/quark/pull/5780
 [quark#5781]: https://github.com/autobutler-org/quark/issues/5781
+[quark#5788]: https://github.com/autobutler-org/quark/pull/5788
 [quark#5797]: https://github.com/autobutler-org/quark/issues/5797
+[quark#5804]: https://github.com/autobutler-org/quark/pull/5804
+[quark#5805]: https://github.com/autobutler-org/quark/issues/5805
+[quark#5808]: https://github.com/autobutler-org/quark/pull/5808
 [round 0]: benchmarks.md#round-0-errand-before-any-tuning
 [round 1]: benchmarks.md#round-1-split-images
 [round 2]: benchmarks.md#round-2-tools-where-the-setup-actions-look
@@ -361,3 +379,5 @@ start to finish, the cost and every failure, as in [benchmarks.md](benchmarks.md
 [round 12]: benchmarks.md#round-12-caches-on-the-machines-disks-and-small-jobs-on-githubs-runners
 [round 13]: benchmarks.md#round-13-25-flutter-test-files-in-one-compile
 [round 14]: benchmarks.md#round-14-three-jobs-on-one-machine
+[round 15]: benchmarks.md#round-15-todays-quark-with-every-open-fix
+[round 16]: benchmarks.md#round-16-the-first-tries-at-filling-new-machines
