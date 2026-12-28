@@ -1233,10 +1233,78 @@ before.
   jobs end with a few long tests that use one CPU each.
 - **DigitalOcean's CPU figures are misleading right after a run.** They arrive minutes late, so they only cover the
   first part of each job. For one job of 200 s in A they say that 4% of the machine's CPU time was idle. By the
-  machine's own counters, in `/proc/stat`, 69 to 83% was idle from the 135th second on. The figures of rounds 13, 14 and
-  26 have the same problem.
+  machine's own counters, in `/proc/stat`, 69 to 83% was idle from the 135th second on. The figures in rounds 6, 13, 14
+  and 26 were taken the same way.
 - **A race job failed in B.** A page test of the picture frame waited 50 ms for a script and looked too early
   ([quark#5830](https://github.com/autobutler-org/quark/issues/5830)).
+
+## Round 28: one frontend and one backend job on each machine
+
+09:43 to 10:07. Until now every job asked for the same share of a machine, so any three jobs could meet on one. In round
+27 that was a race job and both `quark_widgets` jobs in one place, and three jobs that mostly wait in another. This
+round tries requests that follow the CPU time the jobs need. All four runs have the same code, round 24's with two test
+fixes, and used the same eight machines in turns. Runs
+[A](https://github.com/autobutler-org/quark/actions/runs/52268658318) and
+[C](https://github.com/autobutler-org/quark/actions/runs/52270525905) have the new requests, runs
+[B](https://github.com/autobutler-org/quark/actions/runs/52269585687) and
+[D](https://github.com/autobutler-org/quark/actions/runs/52271443685) the old ones.
+
+| CPUs requested by | Old | New |
+|---|---|---|
+| A frontend job (500 s of CPU time on average) | 2.4 | 4.2 |
+| A backend job (340 s) | 2.4 | 2.8 |
+| test-multiinstance, power-cut, api-chaos (40 to 100 s) | 2.4 | 0.4 |
+
+| Whole run | A, new | B, old | C, new | D, old |
+|---|---|---|---|---|
+| Machine time, a machine with several jobs counted once | 28 min | 28 min | 27 min | 30 min |
+| Start to finish | 5.0 min | 5.5 min | 5.0 min | 5.9 min |
+| First test job's start to last test job's end | 260 s | 290 s | 250 s | 312 s |
+| Cost of that machine time | $0.08 | $0.08 | $0.08 | $0.08 |
+| Tests, all jobs together | 48 min | 49 min | 46 min | 54 min |
+| test-multiinstance | 193 s | 135 s | 181 s | 149 s |
+
+- **The new requests are 9 to 15% faster**, and now the default on the pilot. Every machine got one frontend and one
+  backend job, and three of them also one of the small ones. With the old requests, one machine had two race jobs and a
+  frontend job in D, and another a single job.
+- **Jobs that mostly wait still need some CPU.** With 0.4 CPUs the multi-instance tests took 45 s longer, because their
+  neighbors use whatever they ask for and more. They get 0.8 now, frontend jobs 4 and backend jobs 2.6. Together that is
+  7.4 CPUs, and 7.43 of a machine's 8 are left for jobs.
+- **Unequal jobs are the next limit.** The app's five jobs needed between 330 and 650 s of CPU time. In A one machine
+  was done after 114 s and another after 260 s.
+- **A race job failed in C**, in the same page tests as in round 27
+  ([quark#5830](https://github.com/autobutler-org/quark/issues/5830), fixed since).
+
+## Rounds 29 and 30: equal frontend jobs, and slow packages in several processes
+
+11:03 to 11:53, three versions in turns on the same eight machines, each twice. Runs
+[A](https://github.com/autobutler-org/quark/actions/runs/52281452380) and
+[D](https://github.com/autobutler-org/quark/actions/runs/52285754012) are the base: round 28 with 0.8 CPUs for the small
+jobs. Runs [B](https://github.com/autobutler-org/quark/actions/runs/52283147511) and
+[E](https://github.com/autobutler-org/quark/actions/runs/52287042452) add three changes that were each measured alone
+first: the race run without tests of very large inputs
+([quark#5833](https://github.com/autobutler-org/quark/pull/5833)), PostgreSQL's faster file copy
+([quark#5764](https://github.com/autobutler-org/quark/pull/5764)), and frontend jobs divided by measured time
+([quark#5835](https://github.com/autobutler-org/quark/pull/5835)), eight of them instead of seven. Runs
+[C](https://github.com/autobutler-org/quark/actions/runs/52284728086) and
+[F](https://github.com/autobutler-org/quark/actions/runs/52288167486) are round 30. They also run the tests of a slow
+backend package in two to four processes.
+
+| Whole run | A, base | D, base | B, 29 | E, 29 | C, 30 | F, 30 |
+|---|---|---|---|---|---|---|
+| Machine time | 34 min | 33 min | 34 min | 31 min | 31 min | 30 min |
+| First job's start to last job's end | 370 s | 371 s | 445 s | 364 s | 308 s | 351 s |
+| The same without power-cut | 295 s | 321 s | 401 s | 294 s | 293 s | 291 s |
+| Tests, all jobs together | 57 min | 58 min | 59 min | 50 min | 50 min | 48 min |
+| Failed jobs | 0 | 0 | 0 | 0 | 1 | 2 |
+
+- **Round 29 shows no clear gain for the whole run.** E is faster than both base runs and B is slower than both. The
+  differences between two runs of one version are as large as those between versions.
+- **Several processes are not worth it on full machines.** The table below shows that they shorten a job that has a
+  machine to itself. Here three jobs share one, the run gains nothing over E, and tests with fixed time limits run out
+  of time. Four tests failed in C and F, and none in the other runs. The change was not proposed to Quark.
+- **power-cut ended last in every run**, after 303 to 439 s. It compiles its image each time.
+  [quark#5814](https://github.com/autobutler-org/quark/issues/5814) will let it download the image.
 
 ## A day of agents
 
@@ -1289,6 +1357,28 @@ where those rounds measured 25 and 26, so its machine time is a little high.
 - **Machines that always run gain nothing.** The agents start a run every seven minutes on average, so idle machines are
   rarely stopped.
 
+## What a change can affect
+
+Calculated on 2026-12-28 for the last 300 changes merged to Quark's `main`. Would it pay to run only the tests that a
+change can affect? A Go package counts as affected if its test program holds a package that the change touches. A
+Flutter test file counts as affected if it imports a changed file, directly or through other files. The shares are of
+test time.
+
+| | Backend | Frontend |
+|---|---|---|
+| Changes that run these tests today | 150 | 228 |
+| Test time they can affect, median | 96% | 98% |
+| Test time they can affect, mean | 73% | 82% |
+| Changes that can affect less than 10% | 28 | 11 |
+| Changes that can affect 10 to 50% | 10 | 3 |
+| Changes that can affect 50 to 99% | 66 | 166 |
+| Changes that affect everything | 46 | 48 |
+
+- **It would save about a quarter of the backend's test time and a fifth of the frontend's.** Almost every package
+  imports the same few others. In the median a Flutter test file imports 2,992 of the app's 4,677 files.
+- **"Everything" is mostly the pipeline itself.** Those changes touch the path filters, the `Makefile` or the test
+  workflow, and any test could notice them.
+
 ## Several Flutter compilers in one job
 
 2026-12-27, 08:07 to 08:41, while round 0 was finishing. Quark branch `5548_errand-parts-2`, which adds
@@ -1312,6 +1402,63 @@ where those rounds measured 25 and 26, so its machine time is a little high.
 - The failed tests are `photos_page_viewer_total_test.dart` (with 2 and with 3) and `image_viewer_geometry_test.dart`
   (with 3). They passed with one compiler, so they may depend on timing. That is not confirmed.
 - Two compilers gave most of the gain. Repeat it before relying on the differences between 2, 3 and 4.
+
+## Changes tried on one job
+
+2026-12-28, 09:09 to 09:34, after round 27. Seven machines ran one job of round 24's code each, again and again, with
+nothing else on the machine. Every job ran three times with a change and three times without it, in turns. The numbers
+are means, and the first run on each machine is left out.
+
+| Change | Job | Time without | with | CPU time without | with |
+|---|---|---|---|---|---|
+| No profiler in Flutter's test programs | app (1/5) | 149 s | 151 s | 618 s | 607 s |
+| Themes kept from one test to the next | app (1/5) | 146 s | 145 s | 593 s | 584 s |
+| The same | quark_widgets (1/2) | 187 s | 187 s | 678 s | 681 s |
+| 50 test files in one compile, instead of 25 | app (1/5) | 158 s | 190 s | 659 s | 615 s |
+| Go collects garbage less often (`GOGC=400`) | test-backend-race (1/5) | 142 s | 142 s | 379 s | 381 s |
+| The same | test-backend-suite (1/3) | 95 s | 97 s | 401 s | 387 s |
+| Tests are built but not run | test-backend-race (1/5) | 144 s | 53 s | 411 s | 175 s |
+
+- **None of the first six is worth keeping.** Repeated runs of the same job differ by 5 to 15%, and most of these
+  changes stay below that. 50 files in one compile need 7% less CPU time, but the job then has only four groups for its
+  four compilers, and lasts as long as the slowest one.
+- **Building takes 43% of a race job's CPU time**, although every package is in the cache. Go does not keep the finished
+  test programs, so it links each of the job's 21 again, at about 90 MB each. No single dependency stands out in them.
+- **Neighbors cost more than any of this could save.** The tests of the first race job take 142 s alone on a machine. In
+  round 27, with two other jobs next to them, they took 238 and 263 s.
+
+### Second session
+
+10:07 to 11:02, with round 29's code. Again one job alone on a machine, in turns. Means of two runs or more.
+
+| Change | Result |
+|---|---|
+| Race run without the tests of very large inputs | the job with `internal/files` takes 79 s instead of 144 s, others the same |
+| PostgreSQL copies databases with `FILE_COPY` | 3 to 9% less time in most backend jobs |
+| Eight PostgreSQL servers instead of one | no gain |
+| CPU priority for the slowest packages, on 3 CPUs | no gain |
+| Flutter without widget creation tracking | no gain |
+
+Tests of a slow package in two to four processes, the two runs of each job:
+
+| Job | One process | Several |
+|---|---|---|
+| Race 1/5 | 63 and 73 s | 66 and 65 s |
+| Race 2/5 | 77 and 79 s | 69 and 71 s |
+| Race 3/5 | 88 and 75 s | 61 and 58 s |
+| Race 4/5 | 135 and 149 s | 84 and 86 s |
+| Race 5/5 | 53 and 52 s | 43 and 42 s |
+| Suite 1/3 | 105 and 97 s | 96 and 90 s |
+| Suite 2/3 | 82 and 84 s | 90 and 95 s |
+| Suite 3/3 | 97 and 101 s | 66 and 68 s |
+
+A gain on an idle machine can disappear on a full one, so a change needs a full run before it is kept.
+
+## The fixes on GitHub's runners
+
+Seventeen of the fixes from these rounds were merged into Quark on 2026-12-28. Full test runs in its merge queue took 98
+to 100 minutes, all jobs together, in the last three before. The first with all seventeen took
+[67 minutes](https://github.com/autobutler-org/quark/pull/5764).
 
 ## Packages through Larder
 
