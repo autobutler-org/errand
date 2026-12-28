@@ -520,6 +520,50 @@ it used `atomic` ([quark#5766](https://github.com/autobutler-org/quark/pull/5766
 | test-backend-race 4/5 | 22 s | 238 s | 228 s |
 | test-backend-race 5/5 | 23 s | 256 s | 205 s |
 
+## A day of agents
+
+What Quark's agents did on GitHub's runners between 2026-12-26 02:08 and 2026-12-28 01:45, and what the same runs would
+need on Errand. The load tests are left out.
+
+| | |
+|---|---|
+| Test runs | 457: 206 for pull requests, 161 in the merge queue, 90 on `main` |
+| On 27 December alone | 314 |
+| In the busiest 60 minutes | 32 |
+| Pull request runs canceled because a newer push replaced them | 35, after 11 minutes in the median |
+
+Quark's path filter skips the tests that a change cannot affect. Of the 305 pull request and merge queue runs that
+passed:
+
+| Tests needed | Runs | Job time, mean |
+|---|---|---|
+| Backend and frontend | 126 (41%) | 131 min |
+| Frontend only | 130 (43%) | 69 min |
+| Backend only | 27 (9%) | 65 min |
+| Neither | 22 (7%) | none |
+| All | 305 | 89 min |
+
+**How many machines that takes.** This is calculated, with the real start times, sides and cancellations of the 414 runs
+that ran tests, the job times of round 10, and two jobs on a machine. A new machine takes 150 s, and an idle one stops
+after ten minutes. For one full run the calculation gives 113 machine minutes, where rounds 10 and 11 measured 96 to
+101, so its machine time is a little high.
+
+| Machines at most | Machine hours a day | Cost a day | Median run | 9 of 10 runs end within |
+|---|---|---|---|---|
+| 10 | 191 | $32 | 183 min | 357 min |
+| 15 | 255 | $42 | 26 min | 54 min |
+| 20 | 308 | $51 | 19 min | 30 min |
+| 30 | 382 | $64 | 17 min | 20 min |
+| 45 | 421 | $70 | 17 min | 20 min |
+| GitHub's runners, measured without the emulator test | | $246 if private, $0 for Quark | 18 min | 28 min |
+
+- **The pilot's 15 machines would be slower than GitHub** for this load. With 20 a run takes about as long, and with 30
+  it is faster.
+- **More than 30 machines gain nothing.** Then the longest job decides the time.
+- **Five machines that always run gain nothing either**, and cost $6 more a day. The agents start a run every seven
+  minutes on average, so idle machines are rarely stopped.
+- **Filling machines up first**, where Kubernetes spreads jobs out, would save 1 to 5%.
+
 ## Several Flutter compilers in one job
 
 2026-12-27, 08:07 to 08:41, while round 0 was finishing. Quark branch `5548_errand-parts-2`, which adds
