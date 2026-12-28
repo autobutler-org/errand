@@ -31,7 +31,8 @@ Then run a job with `runs-on: errand-x64`.
 To start from a bare Linux machine, with no cloud account, follow [the k3s guide](docs/k3s.md). It
 also covers sizing and when to use Talos instead.
 
-[docs/benchmarks.md](docs/benchmarks.md) records load tests of a large pipeline, round by round.
+[docs/best-practices.md](docs/best-practices.md) shows how to split and tune a large pipeline. Its numbers come from
+[docs/benchmarks.md](docs/benchmarks.md), which records load tests round by round.
 
 Runners start a privileged Docker container, so **a job can take over its node**. Never let a pull
 request from a fork reach them: see [Security](#security) before the first job.

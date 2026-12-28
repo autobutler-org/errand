@@ -1,0 +1,314 @@
+# Best practices for large pipelines
+
+This guide is for repositories where many pull requests, often written by agents, each have to pass a long list of
+checks. It shows how to split and tune those checks so they finish sooner and cost less on Errand. Most of it helps on
+GitHub's runners too.
+
+Every number comes from the [load tests](benchmarks.md) of [Quark](https://github.com/autobutler-org/quark), a Go server
+with a Flutter app. One full run is 17 jobs and over two hours of job time. Two runs of the same code have differed by
+20%, so measure a change twice before you believe a small gain.
+
+To move a pipeline, follow the [checklist](#checklist). The sections explain each step.
+
+| What changed | Before | After | Measured in |
+|---|---|---|---|
+| Two jobs on each machine | 134 to 160 machine minutes a run | 105 to 114 | [round 7] |
+| Code generators in the image | 1,048 s over ten jobs when the cache missed | 6 to 9 s | [round 8] |
+| A copied test database, and cheaper coverage | 2,331 to 2,399 s of suite tests | 1,010 to 1,469 s | [round 10] |
+| Images split by tool and matched to the job | 184 to 211 s to download | 19 to 23 s for backend jobs | [round 1] |
+| Tools where the setup actions look | 694 s of Flutter setup over six jobs | 95 s | [round 2] |
+| Faster CPUs, for 17% more an hour | 175 to 180 machine minutes a run | 137 to 148 | [round 4] |
+| Two Flutter compilers in each job | | 7 to 38% less test time | [round 3] |
+
+## 1. Find what limits each job
+
+List the steps of one run, longest first:
+
+```bash
+REPO=my-org/my-repo RUN=123456789
+gh api --paginate "repos/$REPO/actions/runs/$RUN/jobs?per_page=100" --jq '.jobs[] | .name as $job | .steps[]
+  | select(.completed_at) | [((.completed_at | fromdate) - (.started_at | fromdate)), $job, .name] | @tsv' |
+  sort -rn | head -40
+```
+
+Then find the limit of each long step:
+
+| What you see | The limit | What to do |
+|---|---|---|
+| Minutes pass before the test step starts | setup | [Images](#6-build-small-images-that-match-the-jobs) and [caches](#7-make-caches-hit) |
+| The test step runs for minutes before its first result | compiling | [One cache for each kind of build](#7-make-caches-hit) |
+| One CPU is busy and the others are idle | a program that uses one core | [Run several side by side](#3-split-work-by-what-limits-it) |
+| All CPUs are busy | CPU | Fewer jobs on the machine, or a faster CPU |
+| The job ends with exit code 137, or loses its runner | memory | A higher limit, or fewer programs at once |
+| The CPUs are idle and a database is busy | the disk | [Keep the data in memory](#2-fix-the-tests-first) |
+| One test takes most of the step | that test | [Fix it](#2-fix-the-tests-first) |
+
+- **To see how many CPUs a command keeps busy**, put `time` in front of it and divide `user` plus `sys` by `real`.
+  Services in containers are not counted. "Node CPU used" in the [README's queries](../README.md#telemetry) shows a
+  whole machine.
+- **Look before you buy.** In [round 6] the CPUs were idle 38 to 82% of the time, and the longest backend job used about
+  a third of its 8 CPUs. A larger machine would not have helped it.
+
+## 2. Fix the tests first
+
+A faster test saves time on every machine, on laptops too. Four fixes in Quark:
+
+| Problem | Fix | Effect |
+|---|---|---|
+| Every test ran 104 migrations in a new database | Migrate one database, and copy it for each test with `CREATE DATABASE ... TEMPLATE` | 876 to 520 s for the suite on GitHub's runners ([quark#5764]) |
+| `-covermode=atomic` counts with counters that all CPUs share | `-covermode=set` | 876 to 714 s for the same suite ([quark#5766]) |
+| PostgreSQL waited for the disk | `--tmpfs /var/lib/postgresql` | 13% less in the PostgreSQL tests, 6 to 24% in the race tests ([round 3]) |
+| The race detector slowed down a test that decodes a 200 megapixel picture on one goroutine | Skip that test under `-race`, and keep it in the other run | 430 to 266 s for the longest race job on GitHub's runners ([quark#5780]) |
+
+To find such tests, sort them by time (`go test -json`, `flutter test --reporter json`), then profile the slowest.
+
+## 3. Split work by what limits it
+
+- **Run several programs that use one core in the same job.** Flutter compiles tests on one core. Two compilers took 7
+  to 38% less time in every frontend group ([round 3]). With four, the app's jobs were killed, most likely for passing
+  their 12 GiB of memory ([compilers]). Add one at a time until memory is the limit.
+- **Split only the job that ends last.** Quark's backend suite took 19 to 20 minutes and decided the length of a run. In
+  three jobs, the longest took 10 to 12 ([round 6]). After that other jobs ended last, and splitting it further would
+  have changed nothing.
+- **Split by measured time.** Keep the seconds of each package in a file and update it when they change.
+- **Split inside a package that is too large.** `internal/photos` alone took about 11 minutes of the two longest jobs
+  ([round 5]). Its tests now take turns by name, and the other packages move as a whole.
+- **Check that every test is in exactly one part.** Otherwise a new package is in none, and nothing says so.
+- **A job is never shorter than its slowest test.** Fix that test before you add more jobs.
+
+## 4. Choose how many jobs
+
+Every job pays for its setup again. In [round 10] that was about 80 seconds a job, 22 to 24 minutes for all 17.
+
+```text
+time until all parts are done = setup + tests / jobs
+machine time                  = setup * jobs + tests
+```
+
+Quark's race tests take about 47 minutes in all. With 80 seconds of setup:
+
+| Jobs | Time until all are done | Job time |
+|---|---|---|
+| 1 | 48.6 min | 49 min |
+| 3 | 17.1 min | 51 min |
+| 5 | 10.8 min | 54 min |
+| 10 | 6.1 min | 61 min |
+| 20 | 3.7 min | 74 min |
+
+Shorten the setup before you add jobs. Stop when another job ends last.
+
+## 5. Put small jobs on the same machine
+
+Quark's jobs had a machine each until [round 7]. Two jobs on a machine took about a quarter less machine time, on 10
+machines where there had been 15, and a run took about as long as before.
+
+`requests` decide how many jobs fit on a machine. `limits` decide what a job may use while its neighbor is idle.
+
+```yaml
+runners:
+  - label: x64-backend
+    resources:
+      requests: { cpu: 3500m, memory: 5Gi }   # two of these fit on 8 CPUs and 16 GB
+      limits: { cpu: 8, memory: 7Gi }         # a job may use every CPU its neighbor leaves idle
+```
+
+- **Request half of the machine's CPUs**, less what the system's own pods need.
+- **Request the memory a job was measured to need.** Two jobs can take turns on a CPU, but not in memory. Quark's
+  frontend jobs request 7,500 MiB, so two of them never meet, and a backend job fits next to one.
+- **Two or three sizes are enough.** Quark uses one for backend jobs, one for frontend jobs, and one that takes a whole
+  machine.
+- **Each job gets slower.** All jobs of a run together took 169 to 175 minutes, against 134 to 160 with a machine each.
+
+## 6. Build small images that match the jobs
+
+- **Make one image for each kind of job, with one zstd layer for each tool.** One 3,393 MB image in a single gzip layer
+  took over three minutes to download. The backend image has 531 MB and takes about 20 seconds ([round 1]).
+- **Leave out what the jobs do not use.** Without the Android tools the frontend image went from 2,934 to 1,186 MB
+  ([round 11]).
+- **Put Go, Node and Flutter where the setup actions look**, in `/opt/hostedtoolcache`. Otherwise the actions download
+  what the image already has: 694 s of Flutter setup over six jobs, against 95 s ([round 2]).
+- **Install `zstd`.** Without it, `actions/cache` cannot read what a GitHub-hosted runner saved. The cache misses, and
+  no error says why ([round 2]).
+- **Put code generators in the image too**, and use them when their version is the one the repository asks for. `sqlc`
+  took 1,048 s over ten jobs when the cache missed, 37 s when it hit, and 6 to 9 s from the image ([round 8]).
+- **Compare your image with GitHub's.** Flutter builds a library for Quark that is written in Go. The image had no Go,
+  so every app job failed ([round 9]). Try all jobs on a branch before you move them.
+
+## 7. Make caches hit
+
+- **Check that entries survive.** GitHub keeps
+  [10 GB for each repository](https://docs.github.com/en/actions/reference/workflows-and-actions/dependency-caching#usage-limits-and-eviction-policy)
+  and deletes entries beyond that. Quark needs more, and lost its Go cache within 23 minutes ([round 2]). In [round 11]
+  three jobs of one run saved the same entry, because it had been deleted again each time.
+
+  ```bash
+  gh api "repos/$REPO/actions/cache/usage" --jq '.active_caches_size_in_bytes / 1e9'
+  ```
+
+- **Use one key for each kind of build.** Go keeps a separate build for the race detector. All of Quark's backend jobs
+  shared one key, and the first to finish saved its own build. The race jobs then compiled for 205 to 400 seconds before
+  their slowest package could start, against 14 to 24 with the right cache ([round 10]).
+- **Save on `main` only.** What a pull request saves can only be read by that pull request, and it pushes out entries
+  that everyone needs. Saving also takes time, up to 131 s a job ([round 2]).
+- **Keep results, not only downloads.** Before the first test, Flutter compiles libraries that Quark's app needs. With
+  those 32 MB cached, the first test starts after 46 s, where it took 148 to 151 s ([quark#5776]). `npm ci` took 31 s
+  with every package on disk, because one package compiles itself ([larder]).
+- **Do not expect a package mirror to make jobs faster.** [Larder](https://github.com/autobutler-org/larder) made none
+  of Quark's jobs noticeably faster ([larder]). It is there to control which versions come in.
+
+## 8. Size the pool for the busiest hour
+
+Quark's agents start about 220 test runs a day, and up to 32 in an hour. This is what the same runs would need on
+Errand, calculated from their real start times ([a day of agents]):
+
+| Machines at most | Cost a day | Median run | 9 of 10 runs end within |
+|---|---|---|---|
+| 10 | $32 | 183 min | 357 min |
+| 15 | $42 | 26 min | 54 min |
+| 20 | $51 | 19 min | 30 min |
+| 30 | $64 | 17 min | 20 min |
+| 45 | $70 | 17 min | 20 min |
+
+- **Leave room at the top.** A pool that is a little too small never catches up. One that is larger than needed costs
+  little, because machines without work stop after ten minutes.
+- **Start with runs an hour * machine minutes a run / 60.** That is the least number of machines that keeps up. [#64] is
+  about calculating the table above for any repository.
+- **Agents keep the pool warm.** In the calculation, five machines that always run changed no time and cost $6 more a
+  day. They help a repository with a few runs a day: on machines that were running already, 15 of 21 jobs began within
+  15 seconds, and when some had to start, half of the jobs waited over two minutes ([round 8]).
+- **Avoid a first job that everything waits for.** With no machine running, Quark's first job waited 213 s for one. The
+  17 jobs behind it then waited 125 to 188 s for theirs ([round 11]).
+- **Run jobs that only decide or sum up where a runner is always ready.** On Errand such a job waits about 60 s when it
+  starts because another one ended, a bug in ARC ([#63]). The same jobs wait 6 to 7 s for GitHub's runners.
+- **Compare CPUs by the cost of a run.** AMD machines cost 17% more an hour than the regular ones and needed about a
+  fifth less machine time ([round 4]).
+
+## 9. Run only the checks a change needs
+
+Agents push often and wait for the result. A check that a change does not need takes a machine from another change and
+time from the agent. The numbers are from Quark's test runs over two days ([a day of agents]).
+
+- **Skip what a change cannot break.** Of 305 runs that passed, 41% needed both the backend's and the frontend's tests,
+  43% only the frontend's, 9% only the backend's, and 7% neither. A run took 89 minutes of job time on average, and a
+  full one takes 131.
+- **List every file a test reads, and run everything on `main`.** Some of Quark's Go tests read a font, a route file and
+  example books of the app. If the filter leaves one out, a change that breaks them merges.
+- **Cancel runs that a newer push replaced.** That was one in six pull request runs, after 11 minutes in the median.
+
+  ```yaml
+  concurrency:
+    group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+    cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  ```
+
+- **Require one job that sums up the others.** Its name stays the same when you split a job again. Let it fail when the
+  job that picks the tests failed, because GitHub counts a skipped check as passed.
+
+  ```yaml
+  test-backend:
+    needs: [changes, test-backend-suite]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          [[ "${{ needs.changes.result }}" == success ]]
+          [[ "${{ needs.test-backend-suite.result }}" =~ ^(success|skipped)$ ]]
+  ```
+
+- **Let an agent repeat one part on its own machine**, with the command that CI runs. In Quark that is
+  `make test/unit/backend/race TOTAL_SHARDS=5 SHARD_INDEX=1`.
+
+## 10. Make tests ready for another machine
+
+Moving to machines with more or slower CPUs finds tests that only passed by luck. These failed in Quark:
+
+| What failed | Why | What to do |
+|---|---|---|
+| PostgreSQL ran out of lock space | 8 CPUs run twice as many test packages at once as 4 | Raise `max_locks_per_transaction` ([round 4]) |
+| Tests with short time limits | Slower cores, or a busy neighbor | Count the work the test does, and keep a time limit only to stop a hang ([round 0]) |
+| A test that counted leftovers in a shared database | Another package used the database at the same moment | Give the test a database of its own ([round 10]) |
+| A test that a name does not appear in random bytes | Now and then they spell it by chance | Use a name they cannot spell, such as one with letters that hex does not have ([round 8]) |
+| A limit on heap memory | A busy machine collects garbage later | Count the bytes that the code allocates ([round 8]) |
+| Every test of a job, before it began | The site with the test files timed out five times | Cache them, and retry ([round 7]) |
+| Nothing, but one checkout in 60 took three minutes | `git fetch` got no data, on GitHub's runners too | Set `GIT_HTTP_LOW_SPEED_LIMIT: 1000` and `GIT_HTTP_LOW_SPEED_TIME: 20`, and the checkout tries again ([round 11], [quark#5781]) |
+
+**Look for tests that skip themselves.** Some of Quark's tests skip when `restic`, `zbarimg` or `exiftool` is missing,
+and a job without them still passes ([quark#5768]). Compare the number of skipped tests before and after the move.
+
+## 11. Leave some jobs on GitHub's runners
+
+- **Jobs that need hardware Errand does not offer.** Quark's Android emulator test needs `/dev/kvm` ([round 0]).
+- **macOS and Windows.**
+- **Pull requests from forks.** A job can take over its machine, see [Security](../README.md#security).
+- **Public repositories, if cost is the reason to move.** Standard runners are free for them.
+
+## 12. Count the cost of a run that passed
+
+Add up what a day costs, with canceled and failed runs, idle machines, and the machine for Errand's own pods. Divide it
+by the runs that passed. For Quark's two days ([a day of agents]):
+
+| | Errand, up to 20 machines | GitHub's 4-CPU runners, private repository |
+|---|---|---|
+| A day | $52 | $246 |
+| Each run that passed | $0.30 | $1.40 |
+
+- **One run alone costs almost twice as much as its jobs.** Its machines have to start, and they stay for ten minutes
+  after the last job. In [round 11] machines existed for 179 minutes, and 106 of those had a job.
+- **For a public repository GitHub's side is $0.** Then Errand has to win on time, or run what GitHub cannot.
+
+## What Quark does not do
+
+Quark's load test branch follows this guide. Its `main` differs in three places:
+
+- **Its tests run on GitHub's runners**, which are free for a public repository.
+- **All backend jobs share one Go cache, and pull requests save it too.** One for each kind of build would not fit in
+  the 10 GB that GitHub keeps. [#50] plans caches next to the machines.
+- **The backend suite is one job.** The fixes in [section 2](#2-fix-the-tests-first) come first, because a shorter suite
+  may not need three.
+
+## Checklist
+
+Work through it from the top. Change one thing at a time, run it twice, and write down the machine time, the time from
+start to finish, the cost and every failure, as in [benchmarks.md](benchmarks.md).
+
+- [ ] List the steps of three normal runs with the command in [section 1](#1-find-what-limits-each-job). Note the time
+      from start to finish, the job that ends last, and the longest setup step.
+- [ ] Choose the jobs to move. Leave the ones in [section 11](#11-leave-some-jobs-on-githubs-runners).
+- [ ] Try all of them on a branch, with `runs-on: errand-<label>`. Compare the number of tests that ran and that skipped
+      with GitHub's runners.
+- [ ] Fix the failures that come from the machine, with the table in
+      [section 10](#10-make-tests-ready-for-another-machine).
+- [ ] Sort the tests by time and fix the slowest five.
+- [ ] Build an image for each kind of job. The setup steps should take seconds and download nothing that is in it.
+- [ ] Read the cache usage. Stay under the limit, use one key for each kind of build, and save on `main` only.
+- [ ] Note the most memory and the CPUs that each job uses. Set `requests` so that two jobs share a machine.
+- [ ] Split the job that ends last, until another one does.
+- [ ] Move jobs that only decide or sum up to a runner that is always ready.
+- [ ] Add path filters, cancel replaced runs, and require one job that sums up the others.
+- [ ] Set the size of the pool for the busiest hour, and check the provider's limit on machines first.
+- [ ] Compare the cost of a run that passed, before and after.
+
+[#50]: https://github.com/autobutler-org/errand/issues/50
+[#63]: https://github.com/autobutler-org/errand/issues/63
+[#64]: https://github.com/autobutler-org/errand/issues/64
+[a day of agents]: benchmarks.md#a-day-of-agents
+[compilers]: benchmarks.md#several-flutter-compilers-in-one-job
+[larder]: benchmarks.md#packages-through-larder
+[quark#5764]: https://github.com/autobutler-org/quark/pull/5764
+[quark#5766]: https://github.com/autobutler-org/quark/pull/5766
+[quark#5768]: https://github.com/autobutler-org/quark/issues/5768
+[quark#5776]: https://github.com/autobutler-org/quark/pull/5776
+[quark#5780]: https://github.com/autobutler-org/quark/pull/5780
+[quark#5781]: https://github.com/autobutler-org/quark/issues/5781
+[round 0]: benchmarks.md#round-0-errand-before-any-tuning
+[round 1]: benchmarks.md#round-1-split-images
+[round 2]: benchmarks.md#round-2-tools-where-the-setup-actions-look
+[round 3]: benchmarks.md#round-3-two-flutter-compilers-and-postgresql-in-memory
+[round 4]: benchmarks.md#round-4-amd-machines
+[round 5]: benchmarks.md#round-5-the-current-tests
+[round 6]: benchmarks.md#round-6-the-backend-suite-in-three-jobs
+[round 7]: benchmarks.md#round-7-two-jobs-on-one-machine
+[round 8]: benchmarks.md#round-8-sqlc-and-swag-from-the-image
+[round 9]: benchmarks.md#round-9-less-setup-before-the-tests
+[round 10]: benchmarks.md#round-10-copied-test-databases-and-coverage-without-atomic-counters
+[round 11]: benchmarks.md#round-11-smaller-images-and-no-go-setup-in-the-frontend-jobs
