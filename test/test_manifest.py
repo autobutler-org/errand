@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Checks that docs/manifest.md describes exactly the keys its examples use."""
 # ponytail: reads keys by indentation, because CI has no YAML parser it can rely on.
-# `errand check` replaces this (autobutler-org/errand#43).
+# The Go tests cover all of this too, with `errand check`, so this file can go.
 
 import re
 import unittest

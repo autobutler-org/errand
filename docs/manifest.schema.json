@@ -1,0 +1,378 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Errand job manifest",
+  "type": "object",
+  "properties": {
+    "defaults": {
+      "description": "Keys that every job starts with. A job's own key replaces the default one, and only env is merged.",
+      "type": "object",
+      "properties": {
+        "access": {
+          "description": "docker gives the job a Docker daemon of its own, and kvm gives it /dev/kvm.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "docker",
+              "kvm"
+            ]
+          }
+        },
+        "arch": {
+          "description": "The CPU type of the machine. The default is amd64.",
+          "type": "string",
+          "enum": [
+            "amd64",
+            "arm64"
+          ]
+        },
+        "cache": {
+          "description": "Directories to bring back next time.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "cpu": {
+          "description": "The cores the job is sure to get, such as 3.5.",
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "env": {
+          "description": "Environment variables for the steps, as plain text.",
+          "type": "object",
+          "propertyNames": {
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+          },
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "image": {
+          "description": "The container image that the job runs in. The default is Errand's base image.",
+          "type": "string",
+          "minLength": 1
+        },
+        "inputs": {
+          "description": "The only files the job gets. If none of them changed since it last passed, it is skipped.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "keep": {
+          "description": "Files to collect when the job ends, passed or failed.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "memory": {
+          "description": "The job's memory limit in Mi or Gi, such as 7Gi.",
+          "type": "string",
+          "pattern": "^([1-9][0-9]*([.][0-9]+)?|0[.][0-9]*[1-9][0-9]*)(Mi|Gi)$"
+        },
+        "needs": {
+          "description": "Jobs of this run that have to pass first. Their kept files are in place when the job starts.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "parallel": {
+          "description": "Starts this many copies. Each finds its number in $ERRAND_INDEX and the number of copies in $ERRAND_TOTAL.",
+          "type": "integer",
+          "exclusiveMinimum": 0
+        },
+        "services": {
+          "description": "Containers that run beside the job, by name. The job reaches them at 127.0.0.1.",
+          "type": "object",
+          "propertyNames": {
+            "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$"
+          },
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "env": {
+                "description": "Environment variables for the service, as plain text.",
+                "type": "object",
+                "propertyNames": {
+                  "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+                },
+                "additionalProperties": {
+                  "type": "string"
+                }
+              },
+              "image": {
+                "description": "The container image.",
+                "type": "string",
+                "minLength": 1
+              },
+              "ready": {
+                "description": "A command that succeeds in the service's container once the service can be used. The first step waits for it.",
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "image"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "timeout": {
+          "description": "How long the steps may take together, such as 25m. The default is 1h.",
+          "type": "string",
+          "pattern": "^([1-9][0-9]*h([0-9]+m)?([0-9]+s)?|[1-9][0-9]*m([0-9]+s)?|[1-9][0-9]*s)$"
+        },
+        "tools": {
+          "description": "Tools to add to the image, as name@version. go, flutter and node take their version from the repository if it is left out.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^(go|flutter|node|[a-z0-9][a-z0-9._+-]*@[^@ ]+)$"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "jobs": {
+      "description": "The jobs, by name. They run side by side unless needs orders them.",
+      "type": "object",
+      "propertyNames": {
+        "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "access": {
+            "description": "docker gives the job a Docker daemon of its own, and kvm gives it /dev/kvm.",
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "docker",
+                "kvm"
+              ]
+            }
+          },
+          "arch": {
+            "description": "The CPU type of the machine. The default is amd64.",
+            "type": "string",
+            "enum": [
+              "amd64",
+              "arm64"
+            ]
+          },
+          "cache": {
+            "description": "Directories to bring back next time.",
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "cpu": {
+            "description": "The cores the job is sure to get, such as 3.5.",
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "env": {
+            "description": "Environment variables for the steps, as plain text.",
+            "type": "object",
+            "propertyNames": {
+              "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+            },
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "image": {
+            "description": "The container image that the job runs in. The default is Errand's base image.",
+            "type": "string",
+            "minLength": 1
+          },
+          "inputs": {
+            "description": "The only files the job gets. If none of them changed since it last passed, it is skipped.",
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "keep": {
+            "description": "Files to collect when the job ends, passed or failed.",
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "memory": {
+            "description": "The job's memory limit in Mi or Gi, such as 7Gi.",
+            "type": "string",
+            "pattern": "^([1-9][0-9]*([.][0-9]+)?|0[.][0-9]*[1-9][0-9]*)(Mi|Gi)$"
+          },
+          "needs": {
+            "description": "Jobs of this run that have to pass first. Their kept files are in place when the job starts.",
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "parallel": {
+            "description": "Starts this many copies. Each finds its number in $ERRAND_INDEX and the number of copies in $ERRAND_TOTAL.",
+            "type": "integer",
+            "exclusiveMinimum": 0
+          },
+          "services": {
+            "description": "Containers that run beside the job, by name. The job reaches them at 127.0.0.1.",
+            "type": "object",
+            "propertyNames": {
+              "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$"
+            },
+            "additionalProperties": {
+              "type": "object",
+              "properties": {
+                "env": {
+                  "description": "Environment variables for the service, as plain text.",
+                  "type": "object",
+                  "propertyNames": {
+                    "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+                  },
+                  "additionalProperties": {
+                    "type": "string"
+                  }
+                },
+                "image": {
+                  "description": "The container image.",
+                  "type": "string",
+                  "minLength": 1
+                },
+                "ready": {
+                  "description": "A command that succeeds in the service's container once the service can be used. The first step waits for it.",
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required": [
+                "image"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "steps": {
+            "description": "The commands, in order. Each is a command, or name: command.",
+            "type": "array",
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 1
+                },
+                {
+                  "type": "object",
+                  "minProperties": 1,
+                  "maxProperties": 1,
+                  "additionalProperties": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                }
+              ]
+            },
+            "minItems": 1
+          },
+          "timeout": {
+            "description": "How long the steps may take together, such as 25m. The default is 1h.",
+            "type": "string",
+            "pattern": "^([1-9][0-9]*h([0-9]+m)?([0-9]+s)?|[1-9][0-9]*m([0-9]+s)?|[1-9][0-9]*s)$"
+          },
+          "tools": {
+            "description": "Tools to add to the image, as name@version. go, flutter and node take their version from the repository if it is left out.",
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^(go|flutter|node|[a-z0-9][a-z0-9._+-]*@[^@ ]+)$"
+            }
+          }
+        },
+        "required": [
+          "steps"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "when": {
+      "description": "The events that start the manifest. Without it, it starts only by hand or from another run.",
+      "type": "array",
+      "items": {
+        "anyOf": [
+          {
+            "description": "A pull request and each new commit of it.",
+            "type": "string",
+            "enum": [
+              "change"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "push": {
+                "description": "A new commit on a branch that matches the pattern.",
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "minItems": 1
+                  }
+                ]
+              },
+              "schedule": {
+                "description": "The times of a cron line, in UTC.",
+                "type": "string",
+                "pattern": "^[0-9A-Za-z*,/-]+( +[0-9A-Za-z*,/-]+){4}$"
+              },
+              "tag": {
+                "description": "A new tag that matches the pattern.",
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "minItems": 1
+                  }
+                ]
+              }
+            },
+            "minProperties": 1,
+            "maxProperties": 1,
+            "additionalProperties": false
+          }
+        ]
+      }
+    }
+  },
+  "required": [
+    "jobs"
+  ],
+  "additionalProperties": false
+}
