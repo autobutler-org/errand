@@ -411,6 +411,54 @@ longer depend on GitHub's cache for them. Runs [A](https://github.com/autobutler
   pass ([quark#5721](https://github.com/autobutler-org/quark/issues/5721)).
 - **Part of this may be luck.** Two runs of the same code have differed by 20% in machine time.
 
+## Round 9: less setup before the tests
+
+2026-12-27, 23:52 to 00:38. The frontend jobs no longer install Node, and no longer generate files that are in git
+([quark#5756](https://github.com/autobutler-org/quark/issues/5756)). The RAW photo samples download four at a time. Runs
+[A](https://github.com/autobutler-org/quark/actions/runs/52190889412) and
+[B](https://github.com/autobutler-org/quark/actions/runs/52193914605).
+
+| Whole run | Round 8 A | Round 8 B | A | B | GitHub |
+|---|---|---|---|---|---|
+| Machines used | 9 | 9 | 9 | 9 | |
+| Machine time, a machine with two jobs counted once | 96 min | 88 min | 92 min | 107 min | 106 min |
+| Start to finish | 17.2 min | 16.6 min | 25.2 min | 19.6 min | 16.1 min |
+| Cost of that machine time | $0.27 | $0.24 | $0.26 | $0.30 | $1.27, private |
+| Setup, all jobs together | 35 min | 32 min | 26 min | 28 min | |
+| Tests, all jobs together | 122 min | 118 min | 122 min | 147 min | |
+
+| Whole job | Round 8 A | Round 8 B | A | B | GitHub |
+|---|---|---|---|---|---|
+| api-chaos | 115 s | 67 s | 170 s | 197 s | 68 s |
+| power-cut | 294 s | 258 s | 522 s | 377 s | 183 s |
+| test-backend-race 1/5 | 706 s | 765 s | 702 s | 692 s | 508 s |
+| test-backend-race 2/5 | 791 s | 816 s | 1,081 s | 895 s | 449 s |
+| test-backend-race 3/5 | 540 s | 428 s | 620 s | 452 s | 392 s |
+| test-backend-race 4/5 | 613 s | 584 s | 563 s | 680 s | 328 s |
+| test-backend-race 5/5 | 477 s | 502 s | 714 s | 481 s | 316 s |
+| test-backend-suite 1/3 | 792 s | 570 s | 957 s | 1,016 s |  |
+| test-backend-suite 2/3 | 438 s | 719 s | 904 s | 875 s |  |
+| test-backend-suite 3/3 | 686 s | 599 s, failed | 826 s | 843 s |  |
+| test-multiinstance | 303 s | 237 s | 324 s | 361 s | 227 s |
+| test-frontend, app 1/3 | 822 s | 718 s | 136 s, failed | 801 s | 614 s |
+| test-frontend, app 2/3 | 781 s | 747 s | 108 s, failed | 682 s | 737 s |
+| test-frontend, app 3/3 | 830 s | 858 s, failed | 111 s, failed | 850 s | 715 s |
+| test-frontend, other packages | 324 s | 315 s | 211 s, failed | 413 s | 274 s |
+| test-frontend, quark_widgets 1/2 | 541 s | 466 s | 352 s | 371 s | 382 s |
+| test-frontend, quark_widgets 2/2 | 386 s | 335 s | 569 s | 473 s | 376 s |
+
+- **Setup got shorter.** The six frontend jobs spent 522 s on it in B, against 884 s in round 8's B. The RAW samples took
+  103 s over eight jobs, against 282 s.
+- **The tests got slower and used up the gain.** The tests of the three backend suite jobs took 2,331 and 2,399 s
+  together, against 1,629 and 1,560 s in round 8. The race tests took about as long as before in B. The cause is open:
+  other customers took at most 9% of a machine's CPU time. Round 10 tests one guess, that the suite counts coverage with
+  counters that all CPUs share.
+- **Failures, all in A:** the app and the other packages need Go, because Flutter builds a library for them that is
+  written in it. GitHub's runners have Go installed, and the `ci-frontend` image does not. In B the jobs install it, which
+  takes 24 s each. [quark#5760](https://github.com/autobutler-org/quark/pull/5760) adds it to the image.
+- **A started from zero machines**, and half of its jobs waited over two and a half minutes. B started on warm ones, but
+  needed four more, and seven jobs waited over three minutes for them.
+
 ## Several Flutter compilers in one job
 
 2026-12-27, 08:07 to 08:41, while round 0 was finishing. Quark branch `5548_errand-parts-2`, which adds
