@@ -1193,6 +1193,51 @@ jobs should take the same time. All runs used the seven machines of round 25 B. 
 - **Two tests with a time limit failed.** The query of round 25 took 267 to 358 ms in B and C. In B a document preview
   that normally takes 2 s passed its limit of 30 s.
 
+## Round 27: fresh caches on new machines
+
+08:51 to 09:09. Everything is as in round 25, except that new machines get the caches that the machines of round 26
+left. Packing them took 28 s: only files that the last 55 minutes had used, 6.9 GB, in seven archives of 2.3 GiB
+together. Runs [A](https://github.com/autobutler-org/quark/actions/runs/52260411288) and
+[B](https://github.com/autobutler-org/quark/actions/runs/52262030411), each on seven machines that had not existed
+before.
+
+| Whole run | Round 25 A, old caches | Round 25 B, old caches | A | B |
+|---|---|---|---|---|
+| Machines used | 7 | 7 | 7 | 7 |
+| Machine time, a machine with several jobs counted once | 31 min | 32 min | 25 min | 29 min |
+| Start to finish | 7.8 min | 8.0 min | 7.4 min | 7.0 min |
+| First test job started after | 108 s | 117 s | 117 s | 111 s |
+| Cost of that machine time | $0.09 | $0.09 | $0.07 | $0.08 |
+| Tests, all jobs together | 66 min | 69 min | 50 min | 62 min |
+
+- **Fresh caches save almost a minute.** All frontend jobs of A started from Flutter's last compile, and their tests
+  took 22 minutes together instead of 30. The copy was complete on all 14 machines, after 14 to 19 s.
+- **One machine decides when a run ends.** In A both `quark_widgets` jobs and a race job met on one machine. It had no
+  idle CPU for almost four minutes, and its last job ended 317 s after the first one had started. The other six machines
+  were done after 171 to 270 s. In B the three jobs that need the least CPU had a machine to themselves, idle 79% of the
+  time, while the five machines with the most work took 277 to 305 s.
+- **The jobs need very different amounts of CPU.** Each one requests the same share of a machine. This is what the
+  kubelets counted in B, databases included:
+
+  | Jobs | CPU time together | Each job |
+  |---|---|---|
+  | app, 5 jobs | 2,853 s | 324 to 723 s |
+  | test-backend-race, 5 jobs | 1,798 s | 292 to 433 s |
+  | quark_widgets, 2 jobs | 1,280 s | 591 and 689 s |
+  | test-backend-suite, 3 jobs | 951 s | 256 to 423 s |
+  | other packages | 264 s | |
+  | test-multiinstance, power-cut, api-chaos | 191 s | 116, 52 and 23 s |
+  | All 19 | 7,336 s | |
+
+  Seven machines could do this in 131 s. The jobs took 305 s, because the work was not spread evenly and because most
+  jobs end with a few long tests that use one CPU each.
+- **DigitalOcean's CPU figures are misleading right after a run.** They arrive minutes late, so they only cover the
+  first part of each job. For one job of 200 s in A they say that 4% of the machine's CPU time was idle. By the
+  machine's own counters, in `/proc/stat`, 69 to 83% was idle from the 135th second on. The figures of rounds 13, 14 and
+  26 have the same problem.
+- **A race job failed in B.** A page test of the picture frame waited 50 ms for a script and looked too early
+  ([quark#5830](https://github.com/autobutler-org/quark/issues/5830)).
+
 ## A day of agents
 
 What Quark's agents did on GitHub's runners between 2026-12-26 02:08 and 2026-12-28 01:45, and what the same runs would
