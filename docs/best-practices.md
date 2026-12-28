@@ -17,6 +17,7 @@ To move a pipeline, follow the [checklist](#checklist). The sections explain eac
 | 25 Flutter test files in one compile | 30 min in the app's three jobs | 18 and 23 min | [round 13] |
 | Two jobs on each machine | 134 to 160 machine minutes a run | 105 to 114 | [round 7] |
 | Three jobs on each machine | 50 and 60 machine minutes a run | 45 and 39 | [round 14] |
+| Caches put on new machines before their first job | 50 machine minutes a run, and 13.2 min from start to finish | 35 and 10.1 min | [round 18] |
 | Code generators in the image | 1,048 s over ten jobs when the cache missed | 6 to 9 s | [round 8] |
 | A copied test database, and cheaper coverage | 2,331 to 2,399 s of suite tests | 1,010 to 1,469 s | [round 10] |
 | Images split by tool and matched to the job | 184 to 211 s to download | 19 to 23 s for backend jobs | [round 1] |
@@ -113,6 +114,9 @@ Quark's race tests take about 47 minutes in all. With 80 seconds of setup:
 Shorten the setup before you add jobs. [Caches on the disks](#7-make-caches-hit) brought it down to 36 seconds a job
 ([round 12]). Stop when another job ends last.
 
+Choose a number that fills the machines. With three jobs on each, Quark's 19 jobs need a seventh machine for the last
+one ([round 17]).
+
 ## 5. Put small jobs on the same machine
 
 Quark's jobs had a machine each until [round 7]. Two jobs on a machine took about a quarter less machine time, and three
@@ -181,7 +185,11 @@ env:
   s where a machine had the output of Flutter's build hooks for the current packages, and after 205 to 287 s where it
   had only older ones ([round 15]).
 - **A new machine starts with nothing.** A run on seven new machines took 17.0 minutes, and the next two on the same
-  machines 9.4 and 10.6 ([round 14]). Machines that stay busy gain the most.
+  machines 9.4 and 10.6 ([round 14]).
+- **Fill new machines before their first job.** An init container can download what earlier runs left behind. That took
+  14 to 30 s for 7.9 GB, and a run on new machines ended three minutes sooner ([round 18]). The chart has no option for
+  it yet ([#50]). Give the download enough retries, because a new machine may need a minute and a half before its pods
+  reach a private address ([round 19]).
 - **Every job on a label can change what the next one reads.** Give jobs that build releases a label and machines of
   their own, as the [README](../README.md#node-local-cache) describes.
 
@@ -213,21 +221,24 @@ With either:
 ## 8. Size the pool for the busiest hour
 
 Quark's agents start about 220 test runs a day, and up to 32 in an hour. This is what the same runs would need on
-Errand, calculated from their real start times ([a day of agents]):
+Errand, calculated from their real start times and the jobs of [round 18] ([a day of agents]):
 
 | Machines at most | Cost a day | Median run | 9 of 10 runs end within |
 |---|---|---|---|
-| 10 | $32 | 183 min | 357 min |
-| 15 | $42 | 26 min | 54 min |
-| 20 | $51 | 19 min | 30 min |
-| 30 | $64 | 17 min | 20 min |
-| 45 | $70 | 17 min | 20 min |
+| 5 | $14 | 14 min | 42 min |
+| 6 | $17 | 11 min | 27 min |
+| 8 | $21 | 9 min | 15 min |
+| 10 | $25 | 7 min | 12 min |
+| 12 | $28 | 7 min | 10 min |
+| 30 | $38 | 7 min | 10 min |
 
-- **Leave room at the top.** A pool that is a little too small never catches up. One that is larger than needed costs
-  little, because machines without work stop after ten minutes.
+- **Make the jobs faster before you add machines.** With the jobs of [round 10], the same days needed 20 machines and
+  $51 a day, and the median run took 19 minutes.
+- **Leave room at the top.** A pool that is a little too small falls behind when many runs start together. One that is
+  larger than needed costs little, because machines without work stop after ten minutes.
 - **Start with runs an hour * machine minutes a run / 60.** That is the least number of machines that keeps up. [#64] is
   about calculating the table above for any repository.
-- **Agents keep the pool warm.** In the calculation, five machines that always run changed no time and cost $6 more a
+- **Agents keep the pool warm.** In the calculation, five machines that always run changed no time and cost $7 more a
   day. They help a repository with a few runs a day: on machines that were running already, 15 of 21 jobs began within
   15 seconds, and when some had to start, half of the jobs waited over two minutes ([round 8]).
 - **Avoid a first job that everything waits for.** With no machine running, Quark's first job waited 213 s for one. The
@@ -287,7 +298,7 @@ Moving to machines with more or slower CPUs finds tests that only passed by luck
 | A limit on heap memory | A busy machine collects garbage later | Count the bytes that the code allocates ([round 8]) |
 | Every test of a job, before it began | The site with the test files timed out five times | Cache them, and retry ([round 7]) |
 | Nothing, but no job started | Machines that fill their caches from a DigitalOcean bucket waited for a private address, which the chart's network policy blocks | [Allow the address](../README.md#network-policy), and give every download a time limit ([round 16]) |
-| Nothing, but one checkout in 60 took three minutes | `git fetch` got no data, on GitHub's runners too | Set `GIT_HTTP_LOW_SPEED_LIMIT: 1000` and `GIT_HTTP_LOW_SPEED_TIME: 20`, and the checkout tries again ([round 11], [quark#5781]) |
+| Nothing, but one checkout in 80 took three to seven minutes | The same 44 MB usually arrive in 4 s. It happens on GitHub's runners too | Set `GIT_HTTP_LOW_SPEED_LIMIT: 1000000` and `GIT_HTTP_LOW_SPEED_TIME: 20`. Git then gives up below 1 MB/s, and the checkout tries again. A limit of 1000 did not help ([quark#5781]) |
 
 **Look for tests that skip themselves.** Some of Quark's tests skip when `restic`, `zbarimg` or `exiftool` is missing,
 and a job without them still passes ([quark#5768]). Compare the number of skipped tests before and after the move.
@@ -304,10 +315,12 @@ and a job without them still passes ([quark#5768]). Compare the number of skippe
 Add up what a day costs, with canceled and failed runs, idle machines, and the machine for Errand's own pods. Divide it
 by the runs that passed. For Quark's two days ([a day of agents]):
 
-| | Errand, up to 20 machines | GitHub's 4-CPU runners, private repository |
+| | Errand, up to 12 machines | GitHub's 4-CPU runners, private repository |
 |---|---|---|
-| A day | $52 | $246 |
-| Each run that passed | $0.30 | $1.40 |
+| A day | $29 | $122 |
+| Each run that passed | $0.17 | $0.70 |
+
+Both columns use today's faster tests. With the tests of those two days, GitHub's side was $246 a day.
 
 - **One run alone costs almost twice as much as its jobs.** Its machines have to start, and they stay for ten minutes
   after the last job. In [round 11] machines existed for 179 minutes, and 106 of those had a job.
@@ -381,3 +394,6 @@ start to finish, the cost and every failure, as in [benchmarks.md](benchmarks.md
 [round 14]: benchmarks.md#round-14-three-jobs-on-one-machine
 [round 15]: benchmarks.md#round-15-todays-quark-with-every-open-fix
 [round 16]: benchmarks.md#round-16-the-first-tries-at-filling-new-machines
+[round 17]: benchmarks.md#round-17-tests-divided-more-evenly
+[round 18]: benchmarks.md#round-18-new-machines-start-with-full-caches
+[round 19]: benchmarks.md#round-19-databases-inside-their-jobs-limits
