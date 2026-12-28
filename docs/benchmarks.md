@@ -960,6 +960,95 @@ those of round 17. A ran on seven new machines, and B on the same ones after it.
   ([#69](https://github.com/autobutler-org/errand/issues/69)). The race tests of `internal/db` send many small queries
   one after another. They took 172 to 307 s in rounds 17 and 18, and 53 s on GitHub's runner. Round 19 changes that.
 
+## Round 19: databases inside their jobs' limits
+
+2026-12-28, 05:56 to 06:17. `dockerd` now starts a job's containers inside the job's pod
+([#70](https://github.com/autobutler-org/errand/pull/70)), so PostgreSQL shares the job's CPUs and counts towards its
+memory limit. Two smaller changes: pods tolerate the taint that DigitalOcean keeps on a new machine until its network is
+ready ([iac#189](https://github.com/autobutler-org/iac/pull/189)), and a checkout below 1 MB/s is tried again
+([quark#5782](https://github.com/autobutler-org/quark/pull/5782)). The tests are those of round 18. Runs
+[A](https://github.com/autobutler-org/quark/actions/runs/52235438533) and
+[B](https://github.com/autobutler-org/quark/actions/runs/52237071623). All jobs passed.
+
+| Whole run | Round 18 A, new machines | Round 18 B | A, new machines | B |
+|---|---|---|---|---|
+| Machines used | 7 | 7 | 7 | 7 |
+| Machine time, a machine with several jobs counted once | 35 min | 34 min | 43 min | 39 min |
+| Start to finish | 10.1 min | 6.8 min | 12.0 min | 8.1 min |
+| First test job started after | 179 s | 30 s | 155 s | 29 s |
+| Cost of that machine time | $0.10 | $0.09 | $0.12 | $0.11 |
+| Tests, all jobs together | 71 min | 69 min | 96 min | 81 min |
+
+- **Four of the seven machines started without caches**, so the times of whole runs say nothing about the change. Pods
+  now started 25 s sooner, and filling gave up after six tries in 23 s. The other three machines reached the bucket's
+  private address for the first time about 95 s after they had joined. B met the same machines.
+- **Databases wait less for a CPU.** In B the processes of the slowest one stood still for 17% of four minutes, where it
+  was 30% of a minute in round 18. `internal/db` took 215 and 234 s under the race detector, after 307 and 288 s.
+- **No job ran out of memory**, although a job's limit now includes its database.
+- **No checkout was slow**, so the change to checkouts has not been tested by a real one.
+
+## Round 20: jobs spread over the machines
+
+06:21 to 06:37. Kubernetes now prefers a machine with fewer jobs of the same label, and filling a new machine's caches is
+tried for up to 80 s ([iac#188](https://github.com/autobutler-org/iac/pull/188)). Runs
+[A](https://github.com/autobutler-org/quark/actions/runs/52238660064) and
+[B](https://github.com/autobutler-org/quark/actions/runs/52239831831). All jobs passed.
+
+| Whole run | Round 18 A, new machines | Round 18 B | A, new machines | B |
+|---|---|---|---|---|
+| Machines used | 7 | 7 | 7 | 7 |
+| Machine time, a machine with several jobs counted once | 35 min | 34 min | 30 min | 35 min |
+| Start to finish | 10.1 min | 6.8 min | 8.3 min | 7.8 min |
+| First test job started after | 179 s | 30 s | 171 s | 26 s |
+| Cost of that machine time | $0.10 | $0.09 | $0.08 | $0.10 |
+| Tests, all jobs together | 71 min | 69 min | 63 min | 68 min |
+
+- **New machines were 1.8 minutes faster than in round 18.** All seven had full caches, after 22 to 32 s, and most of
+  that time they waited for the bucket.
+- **One machine with a slow disk decided how long B took.** Its CPUs waited for the disk 10 to 16% of the time, against 1
+  to 3% on the others. Its three jobs ended last, after 308, 374 and 429 s.
+- **In B no machine had more than two backend jobs**, where one had three in round 18. In A one still had three, because
+  the first machines that are ready take what is waiting.
+- **One package decides how long each backend job takes.** Of the test steps of A's five race jobs, `internal/files` took
+  222 of 251 s, `internal/chat` 204 of 220, `internal/db` 217 of 231, `pkg/backup` 221 of 236, and `pkg/util/authutil`
+  176 of 193. Most of their tests run one after another.
+
+**Why a new machine reaches the bucket so late.** A small probe ran on each of A's new machines, once with the machine's
+own address and once with a pod's:
+
+| First answer after the machine joined | With the machine's address | With a pod's address |
+|---|---|---|
+| GitHub | 5 to 7 s | 32 to 40 s |
+| The bucket's private address | 5 to 7 s | 82 to 88 s |
+
+Pods on all seven machines reached the bucket at the same moment, within three seconds. DigitalOcean probably sets up the
+routes back to the pods' addresses then. GitHub needs none, because it only sees the machine's address.
+
+## Round 21: machines prepared while they are closed
+
+06:40 to 06:54. A DaemonSet starts on every new machine as soon as it joins, before the machine takes jobs. It uses the
+machine's own address, pulls both images, and fills the caches. The rest is as in round 20. Runs
+[A](https://github.com/autobutler-org/quark/actions/runs/52241347836) and
+[B](https://github.com/autobutler-org/quark/actions/runs/52242439679). All jobs passed.
+
+| Whole run | Round 18 A, new machines | Round 20 A, new machines | A, new machines | B |
+|---|---|---|---|---|
+| Machines used | 7 | 7 | 7 | 7 |
+| Machine time, a machine with several jobs counted once | 35 min | 30 min | 27 min | 26 min |
+| Start to finish | 10.1 min | 8.3 min | 7.3 min | 6.0 min |
+| First test job started after | 179 s | 171 s | 119 s | 29 s |
+| Cost of that machine time | $0.10 | $0.08 | $0.07 | $0.07 |
+| Setup, all jobs together | 10 min | 10 min | 7 min | 6 min |
+| Tests, all jobs together | 71 min | 63 min | 54 min | 58 min |
+
+- **The first job on a new machine starts after two minutes instead of three.** The backend image was there 20 s after a
+  machine had joined, the caches after 36 to 42 s, and the frontend image after 56 to 66 s.
+- **What is left is mostly DigitalOcean's part:** 45 to 50 s to make a machine, and 36 to 56 s until pods can start on it.
+  Then a backend job needs 15 to 21 s for its own containers. A frontend job needs 28 to 33 s, because its image is still
+  on the way.
+- **B is the fastest run so far.** No job waited for an image. In round 19 two frontend jobs waited 29 and 36 s for theirs,
+  on machines that had only run backend jobs.
+
 ## A day of agents
 
 What Quark's agents did on GitHub's runners between 2026-12-26 02:08 and 2026-12-28 01:45, and what the same runs would
