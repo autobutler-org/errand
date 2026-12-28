@@ -14,6 +14,12 @@ HELM_UNITTEST_VERSION := v1.3.0
 # the newest it carries. 0.15.1 only adds a few min/max bounds on top of them.
 CRDS_CATALOG_REF := c4b1316c2c97f15d376ab84594a1ad880a707eb7
 
+# Go downloads the version on the go line of go.mod. Its tools are pinned there too.
+export GOTOOLCHAIN := go$(shell awk '$$1 == "go" {print $$2}' go.mod)+auto
+VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
+GO_BUILD := CGO_ENABLED=0 go build -trimpath -ldflags '-X main.version=$(VERSION)'
+PLATFORMS := linux-amd64 linux-arm64 darwin-amd64 darwin-arm64
+
 CHART := charts/errand
 REGISTRY := oci://ghcr.io/autobutler-org/charts
 OS := $(shell uname -s | tr '[:upper:]' '[:lower:]')
@@ -30,7 +36,7 @@ EXAMPLE_VALUES := $(wildcard examples/*.yaml)
 ARC_VERSION := $(shell awk '/^appVersion:/ {gsub(/"/, "", $$2); print $$2}' $(CHART)/Chart.yaml)
 UPSTREAM := bin/gha-runner-scale-set-$(ARC_VERSION)/gha-runner-scale-set
 
-.PHONY: help tools doctor deps lint template validate test unit alerts report drift check e2e stale package push clean
+.PHONY: help tools doctor deps lint template validate test unit build format generate golint gotest vuln binaries alerts report drift check e2e stale package push clean
 
 help: ## show this help
 	@grep -E '^[a-z0-9]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-10s %s\n", $$1, $$2}'
@@ -82,6 +88,7 @@ RUNNER_GROUP := errand
 
 doctor: ## check prerequisites and GitHub's fork settings, and print each fix
 	@ok=1; \
+	command -v go >/dev/null || { echo "missing go: install 1.21 or newer from https://go.dev/dl"; ok=0; }; \
 	command -v curl >/dev/null || { echo "missing curl: install it with your package manager"; ok=0; }; \
 	command -v tar >/dev/null || { echo "missing tar: install it with your package manager"; ok=0; }; \
 	if python3 -c 'from datetime import UTC' 2>/dev/null; then \
@@ -121,6 +128,36 @@ unit: ## test the job report, fork settings and canary scripts, and the manifest
 	python3 test/test_canary.py
 	python3 test/test_manifest.py
 
+build: ## build the errand program into bin/errand
+	$(GO_BUILD) -o bin/errand ./cmd/errand
+
+format: ## format the Go files
+	go tool golangci-lint fmt
+
+generate: build ## write the manifest's JSON Schema from the types in manifest.go
+	bin/errand schema > docs/manifest.schema.json
+
+golint: ## check the format of the Go files and go.mod, and lint
+	go tool golangci-lint fmt --diff || { echo "run 'make format' and commit the result"; exit 1; }
+	go mod tidy -diff || { echo "run 'go mod tidy' and commit the result"; exit 1; }
+	go tool golangci-lint run ./...
+
+gotest: ## test the errand program, its schema and the examples in docs/manifest.md
+	go test ./...
+
+vuln: ## scan the Go code for known vulnerabilities (needs the network)
+	go tool govulncheck ./...
+
+# dist/errand/ holds exactly what a release publishes.
+binaries: ## build the errand program for Linux and macOS, with checksums, into dist/errand/
+	@mkdir -p dist/errand
+	for platform in $(PLATFORMS); do \
+	  GOOS=$${platform%-*} GOARCH=$${platform#*-} $(GO_BUILD) -o dist/$$platform/errand ./cmd/errand && \
+	  tar -C dist/$$platform -czf dist/errand/errand-$$platform.tar.gz errand || exit 1; \
+	done
+	cp docs/manifest.schema.json dist/errand/
+	cd dist/errand && shasum -a 256 errand-*.tar.gz manifest.schema.json > SHA256SUMS
+
 # promtool comes from the Prometheus image that make e2e runs. Needs Docker, so
 # it is part of e2e and not of check.
 alerts: ## check the alert rules and fire each one with promtool
@@ -145,7 +182,7 @@ drift: deps $(UPSTREAM)/Chart.yaml ## diff one runner against upstream gha-runne
 	  <($(call DRIFT_RENDER,$(CHART) --show-only templates/runners.yaml --set telemetry.enabled=false --set defaults.dindImage=docker:dind,$(CI_VALUES)))
 	@echo "no drift from gha-runner-scale-set $(ARC_VERSION)"
 
-check: lint validate test unit drift ## lint, validate, test and diff against upstream (what CI runs)
+check: lint validate test unit golint gotest drift ## lint, validate, test and diff against upstream (what CI runs)
 
 e2e: alerts deps ## on throwaway kind clusters, run every query and alert test and a job's Docker
 	HELM="$(CURDIR)/$(HELM)" test/telemetry.bash

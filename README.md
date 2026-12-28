@@ -6,7 +6,8 @@ GitHub's [Actions Runner Controller](https://github.com/actions/actions-runner-c
 controller and one runner scale set per label.
 
 A [manifest of our own](docs/manifest.md), for jobs that also run on a laptop and for any git server, is
-planned. Nothing runs it yet.
+planned. Nothing runs it yet, but the `errand` program can already
+[check one](docs/manifest.md#check-a-manifest).
 
 ## Install
 
@@ -349,6 +350,8 @@ helm-unittest into `bin/`; `make check` lints the chart and validates the render
 (ARC's CRDs included) with the CI values and every file in `examples/`, runs the unit tests in
 `charts/errand/tests/` and `test/test_*.py`, and runs `make drift`,
 which diffs one runner against upstream `gha-runner-scale-set` at the chart's appVersion.
+It also lints and tests the `errand` program, which needs Go 1.21 or newer: Go downloads the version pinned in
+`go.mod`. After a change to the types in `manifest.go`, run `make generate` to update the schema for editors.
 CI runs the same thing, and `make e2e`, which needs Docker and kind and includes `make alerts`.
 `make doctor` reports missing tools and GitHub settings that are [open to forks](#security), and how to
 fix them.
@@ -357,7 +360,7 @@ fix them.
 
 Merging a change to `version` in `charts/errand/Chart.yaml` publishes it. The release workflow runs
 the checks, pushes the chart to `oci://ghcr.io/autobutler-org/charts`, and creates the `vX.Y.Z` tag
-and GitHub release.
+and GitHub release, with the `errand` program for Linux and macOS and the manifest's JSON Schema.
 
 Renovate raises the patch version with every image or ARC update, so merging its pull request ships
 the update. **Do not let these wait:** GitHub stops sending jobs to a runner more than 63 days behind.

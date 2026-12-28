@@ -4,8 +4,8 @@ A manifest says which jobs to run for a commit, and when. It is a YAML file in t
 `.errand/` directory. A manifest is only data: it has no expressions and no conditions, and
 [a program can write one](#jobs-from-a-program).
 
-**Nothing on this page runs yet.** It is the plan that the first `errand` program will follow
-([#41](https://github.com/autobutler-org/errand/issues/41)). To run GitHub Actions jobs today, see the
+**Nothing runs a manifest yet**, but `errand check` can [check one](#check-a-manifest). The rest of this page
+is the plan for the program ([#41](https://github.com/autobutler-org/errand/issues/41)). To run GitHub Actions jobs today, see the
 [README](../README.md).
 
 ```yaml
@@ -19,6 +19,7 @@ jobs:
       - make lint
 ```
 
+- [Check a manifest](#check-a-manifest)
 - [Keys](#keys)
 - [Events](#events)
 - [What a job finds](#what-a-job-finds)
@@ -26,6 +27,41 @@ jobs:
 - [Jobs from a program](#jobs-from-a-program)
 - [Other ways to start a workflow](#other-ways-to-start-a-workflow)
 - [What was left out](#what-was-left-out)
+
+## Check a manifest
+
+Each [release](https://github.com/autobutler-org/errand/releases) after 0.3.0 has the `errand` program for Linux
+and macOS, on amd64 and arm64. With Go 1.21 or newer, this builds it from `main`:
+
+```sh
+go install github.com/autobutler-org/errand/cmd/errand@main
+```
+
+Run it at the root of the repository:
+
+```sh
+errand check                      # every manifest in .errand/
+errand check .errand/lint.yaml    # one file
+go run ./ci/race | errand check - # what a program prints, in YAML or JSON
+```
+
+Each problem has its file and line, and what to write instead. The exit code is then 1:
+
+```text
+.errand/lint.yaml:7: jobs.lint: unknown key "step"; did you mean "steps"?
+```
+
+It reads only the manifest, so it does not notice that a file for [a tool's version](#versions-of-tools) is
+missing. `errand doctor` checks that the program finds what it needs.
+
+**In an editor** with a YAML language server, such as VS Code with the YAML extension, this first line completes
+the keys, explains them and marks mistakes:
+
+```text
+# yaml-language-server: $schema=https://github.com/autobutler-org/errand/releases/latest/download/manifest.schema.json
+```
+
+Until a release after 0.3.0 is out, save the output of `errand schema` in a file and name that file instead.
 
 ## Keys
 
@@ -41,7 +77,7 @@ An unknown key is an error.
 |---|---|---|
 | `when` | none | The [events](#events) that start the manifest. Without it, the manifest starts only [by hand](#by-hand-with-inputs) or [from another run](#a-workflow-that-calls-another). |
 | `defaults` | none | Keys that every job starts with: any key of a job except `steps`. A job's own key replaces the default one completely, so `services: {}` gives it no services. Only `env` is merged, name by name. |
-| `jobs` | required | The jobs, by name. Names use lowercase letters, digits and `-`. Jobs run side by side unless `needs` orders them, and one that fails does not stop the others. |
+| `jobs` | required | The jobs, by name. Names use lowercase letters, digits and `-`, and do not start or end with `-`. Jobs run side by side unless `needs` orders them, and one that fails does not stop the others. |
 
 ### In a job
 
@@ -51,7 +87,7 @@ An unknown key is an error.
 | `tools` | none | Tools to add to the image, as `name@version`, from [Errand's tool images](https://github.com/autobutler-org/errand/issues/28). They come first on `PATH`. [Without a version](#versions-of-tools), it comes from the repository. | The same tool images. With `--here`, the tools that are installed. |
 | `arch` | `amd64` | The CPU type of the machine: `amd64` or `arm64`. | Without the key, the laptop's own CPU type. With it, Docker emulates the other type, which is slow. |
 | `cpu` | set by the chart | The cores a job is sure to get, such as `3.5`. It may use more while the machine is idle. | Decides how many jobs run side by side. A job that asks for more than the laptop has runs alone, after a warning. |
-| `memory` | set by the chart | The job's limit, such as `7Gi`. A job that goes over it is stopped and fails. | The same limit, or what Docker has if that is less, after a warning. |
+| `memory` | set by the chart | The job's limit in `Mi` or `Gi`, such as `7Gi`. A job that goes over it is stopped and fails. | The same limit, or what Docker has if that is less, after a warning. |
 | `needs` | `[]` | Jobs of this run that have to pass first. Their `keep` files are in place when the job starts, and two that kept the same path are an error. If one of them fails, the job does not run. | The same. `errand run` with one job's name runs the jobs it needs too. |
 | `parallel` | `1` | Starts this many copies of the job. Each finds its number in `$ERRAND_INDEX`, counted from 0, and the number of copies in `$ERRAND_TOTAL`. | The same, as many at a time as fit. `errand run race/2` runs the copy whose index is 2. |
 | `services` | `{}` | Containers that run beside the job, by name. See [services](#services). | The same, in Docker. |
@@ -59,8 +95,8 @@ An unknown key is an error.
 | `cache` | `[]` | Directories to bring back next time. See [caches](#caches). | The same, from a directory on the laptop. |
 | `keep` | `[]` | Files to collect when the job ends, passed or failed. A pattern that matches nothing gives a warning. | Copied to a directory that `errand run` prints. |
 | `inputs` | every file | The only files the job gets. If none of them changed since it last passed, it is skipped. See [inputs](#inputs). | The same. `--all` turns skipping off. |
-| `env` | `{}` | Environment variables for the steps. The values are plain text: `$NAME` in a value is not replaced. | The same. |
-| `timeout` | `1h` | How long the steps may take together, such as `25m`. After that the job is stopped and fails. | The same. |
+| `env` | `{}` | Environment variables for the steps. The values are plain text: `$NAME` in a value is not replaced, and a number needs quotes. | The same. |
+| `timeout` | `1h` | How long the steps may take together, such as `25m` or `1h30m`. After that the job is stopped and fails. | The same. |
 | `steps` | required | The commands, in order. See [steps](#steps). | The same. |
 
 ### Steps
@@ -105,7 +141,7 @@ Any other tool needs a version, and so does one whose file is missing.
 | `env` | `{}` | Environment variables for the service. |
 | `ready` | none | A command that runs in the service's container and succeeds once the service can be used. The first step waits for it. Without it, the steps start at once. |
 
-The job reaches a service at `127.0.0.1`, on the port its program listens on. There are no ports to map,
+A service's name follows the rules of a job's name. The job reaches a service at `127.0.0.1`, on the port its program listens on. There are no ports to map,
 so two services of one job cannot use the same port. A service that is not ready within 2 minutes fails
 the job, and the log shows the service's own output.
 
