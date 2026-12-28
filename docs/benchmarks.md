@@ -1107,6 +1107,32 @@ as in round 22. Runs [A](https://github.com/autobutler-org/quark/actions/runs/52
 - **A run uses 8,000 to 9,000 CPU seconds.** Seven machines could do that in two and a half minutes if it were spread
   evenly. In B one machine worked on 7 of its 8 CPUs for four minutes, while others were done after less than three.
 
+## Round 24: tests that wait run two at a time
+
+07:29 to 07:41. `test-multiinstance` starts several copies of Quark on one database and mostly waits, for example until
+a stopped copy's work is free again. It took 204 to 206 s in every run, on any machine. Its tests now run two at a
+time, each with a database of its own ([quark#5815](https://github.com/autobutler-org/quark/issues/5815)). The rest is
+as in round 23. Runs [A](https://github.com/autobutler-org/quark/actions/runs/52248267555) and
+[B](https://github.com/autobutler-org/quark/actions/runs/52249207654). All jobs passed.
+
+| Whole run | Round 23 A | Round 23 B | A | B |
+|---|---|---|---|---|
+| Machines used | 7 | 7 | 6 | 7 |
+| Machine time, a machine with several jobs counted once | 26 min | 26 min | 26 min | 25 min |
+| Start to finish | 5.5 min | 5.0 min | 5.8 min | 4.5 min |
+| Cost of that machine time | $0.07 | $0.07 | $0.07 | $0.07 |
+| Tests, all jobs together | 54 min | 52 min | 54 min | 50 min |
+| `test-multiinstance`, whole job | 206 s | 204 s | 131 s | 149 s |
+
+- **Its tests took 94 and 106 s**, and 172 s in both runs of round 23. They need little CPU, so a busy machine does not
+  slow them down the way it does the packages of round 23.
+- **More at once gains nothing.** On a laptop two at a time took 76 s and eight took 73 s, because the longest test
+  waits for 72 s. Eight opened 256 connections to PostgreSQL, which allows 100 unless it is told otherwise.
+- **The run is not shorter for it.** Other jobs take longer than this one did. Its place on a machine is free a minute
+  sooner, which counts when several runs share the machines.
+- **A had six machines.** The seventh had been idle for ten minutes and was stopped, and a trial held one place on
+  another. Two jobs of A waited 59 and 138 s for a place.
+
 ## A day of agents
 
 What Quark's agents did on GitHub's runners between 2026-12-26 02:08 and 2026-12-28 01:45, and what the same runs would
