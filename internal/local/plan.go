@@ -199,8 +199,8 @@ type match struct {
 	index int // of the copy, or -1 for all
 }
 
-// find looks up <job>, <job>/<copy>, <manifest>, <manifest>/<job> or
-// <manifest>/<job>/<copy>.
+// find looks up <job>, <job>/<copy>, <manifest>, <manifest>.yaml, <manifest>/<job>
+// or <manifest>/<job>/<copy>.
 func find(files []File, name string) (match, error) {
 	var found []match
 	try := func(name string, index int) {
@@ -221,11 +221,14 @@ func find(files []File, name string) (match, error) {
 			try(name[:slash], index)
 		}
 	}
-	if len(found) == 0 {
-		for _, file := range files {
-			if file.name() == name {
-				return match{file, slices.Sorted(maps.Keys(file.Manifest.Jobs)), -1}, nil
-			}
+	var choices []string
+	for _, one := range found {
+		choices = append(choices, one.file.name()+"/"+strings.TrimPrefix(name, one.file.name()+"/"))
+	}
+	for _, file := range files {
+		if name == file.name() || name == path.Base(file.Path) {
+			found = append(found, match{file, slices.Sorted(maps.Keys(file.Manifest.Jobs)), -1})
+			choices = append(choices, path.Base(file.Path))
 		}
 	}
 	switch len(found) {
@@ -239,9 +242,5 @@ func find(files []File, name string) (match, error) {
 		slices.Sort(known)
 		return match{}, fmt.Errorf("there is no job %q; the jobs are: %s", name, strings.Join(slices.Compact(known), ", "))
 	}
-	var choices []string
-	for _, one := range found {
-		choices = append(choices, one.file.name()+"/"+name)
-	}
-	return match{}, fmt.Errorf("several manifests have a job %q; write %s", name, strings.Join(choices, " or "))
+	return match{}, fmt.Errorf("%q can mean several things; write %s", name, strings.Join(choices, " or "))
 }

@@ -66,7 +66,7 @@ func TestSnapshot(t *testing.T) {
 	if r.branch != "topic" || r.main != "main" || !slices.Equal(r.tags, []string{"v1"}) {
 		t.Errorf("got %+v", r)
 	}
-	s, err := newSnapshot(t.Context(), r, filepath.Join(t.TempDir(), "copy"), "main", false)
+	s, err := newSnapshot(t.Context(), r, filepath.Join(t.TempDir(), "copy"), "main", false, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -121,12 +121,14 @@ func TestSnapshotOfAWorktreeAndAShallowClone(t *testing.T) {
 	mustGit(t, dir, "clone", "--quiet", "--shared", dir, shared)
 	for _, dir := range []string{tree, shallow, shared} {
 		t.Chdir(dir)
+		write(t, "b", "staged")
+		mustGit(t, dir, "add", "b")
 		write(t, "b", "2")
 		r, err := openRepository(t.Context())
 		if err != nil {
 			t.Fatal(err)
 		}
-		s, err := newSnapshot(t.Context(), r, filepath.Join(t.TempDir(), "copy"), "main", false)
+		s, err := newSnapshot(t.Context(), r, filepath.Join(t.TempDir(), "copy"), "main", false, false)
 		if err != nil {
 			t.Fatal(dir, err)
 		}
@@ -141,6 +143,19 @@ func TestSnapshotOfAWorktreeAndAShallowClone(t *testing.T) {
 			t.Error(dir, "needs another repository")
 		}
 		mustGit(t, code, "fsck", "--connectivity-only")
+	}
+}
+
+func TestWithoutPassword(t *testing.T) {
+	for address, want := range map[string]string{
+		"https://u:se%zz@example.com/a@b": "https://example.com/a@b",
+		"https://u:p@example.com/x":       "https://example.com/x",
+		"https://example.com/x":           "https://example.com/x",
+		"git@example.com:x":               "git@example.com:x",
+	} {
+		if got := withoutPassword(address); got != want {
+			t.Errorf("%s: got %s", address, got)
+		}
 	}
 }
 

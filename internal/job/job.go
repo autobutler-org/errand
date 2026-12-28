@@ -73,6 +73,7 @@ func Run(ctx context.Context, spec Spec, send func(Event)) Done {
 		ctx, cancel = context.WithTimeout(ctx, spec.Timeout)
 		defer cancel()
 	}
+	refreshIndex(ctx, spec)
 	for i, step := range spec.Steps {
 		send(Event{Step: &i})
 		killed := oomKills()
@@ -96,6 +97,17 @@ func Run(ctx context.Context, spec Spec, send func(Event)) Done {
 		return done
 	}
 	return Done{Passed: true}
+}
+
+// refreshIndex lets git see that the unpacked files are those of the commit. Until
+// then git diff-index calls all of them changed. Not every image has git.
+func refreshIndex(ctx context.Context, spec Spec) {
+	if _, err := os.Stat(filepath.Join(spec.Dir, ".git")); err != nil {
+		return
+	}
+	cmd := exec.CommandContext(ctx, "git", "update-index", "-q", "--refresh")
+	cmd.Dir = spec.Dir
+	_ = cmd.Run()
 }
 
 func runStep(ctx context.Context, spec Spec, step Step, line func(string)) (code int, err error) {

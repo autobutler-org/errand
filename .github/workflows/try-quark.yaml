@@ -16,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        job: [unit, race/0, race/3, multi-instance, api-chaos, power-cut]
+        job: [unit, race/1, race/2, race/3, race/4, power-cut]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -32,3 +32,40 @@ jobs:
           awk '/^# .errand\/backend.yaml/ {on=1} /^```$/ {on=0} on' "$page" > .errand/backend.yaml
           "$errand" run --list
           "$errand" run ${{ matrix.job }}
+
+  tools:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - run: |
+          make build
+          errand="$PWD/bin/errand"
+          cd "$(mktemp -d)" && git init --quiet && mkdir .errand
+          printf 'module x\n\ngo 1.27\n' > go.mod
+          printf 'environment:\n  flutter: 3.50.4\n' > pubspec.yaml
+          cat > .errand/tools.yaml <<'END'
+          when: [change]
+          jobs:
+            all:
+              tools: [go, flutter, golangci-lint@2.16.0, goreleaser@2, govulncheck@1.11.0, java@21, node@24, sqlc@1.32.0, swag@1.16.6]
+              steps:
+                - flutter: flutter --version && dart --version && flutter create --empty app
+                - go: go version
+                - golangci-lint: golangci-lint version
+                - goreleaser: goreleaser --version
+                - govulncheck: govulncheck -version
+                - java: javac -version && test -d "$JAVA_HOME"
+                - node: node --version && npm --version
+                - sqlc: sqlc version
+                - swag: swag --version
+            custom:
+              image: debian:13
+              tools: [node@26.15.1, postgres-client@19]
+              steps: [node --version && psql --version]
+          END
+          git add -A && git -c user.name=t -c user.email=t@localhost commit --quiet -m x
+          "$errand" run

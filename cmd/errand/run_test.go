@@ -106,6 +106,40 @@ jobs:
 	}
 }
 
+// A hook that git starts has GIT_DIR, which must not lead a job to the original.
+func TestRunHereFromAHook(t *testing.T) {
+	dir := committed(t, "x", "1", ".errand/a.yaml", `
+when: [change]
+jobs:
+  a:
+    steps:
+      - chmod -R a+rwX .; echo 2 > x
+      - git -c user.name=t -c user.email=t@localhost commit -qam changed
+`)
+	head := func() string {
+		cmd := exec.Command("git", "--git-dir", filepath.Join(dir, ".git"), "rev-parse", "HEAD")
+		out, err := cmd.Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(out)
+	}
+	before := head()
+	t.Setenv("GIT_DIR", filepath.Join(dir, ".git"))
+	if code, stdout, stderr := runIn(t, dir, "", "run", "--here"); code != 0 {
+		t.Fatalf("exit code %d\n%s%s", code, stdout, stderr)
+	}
+	if head() != before {
+		t.Error("the job committed to the original")
+	}
+	objects, _ := filepath.Glob(filepath.Join(dir, ".git/objects/??/*"))
+	for _, path := range objects {
+		if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o444 {
+			t.Errorf("%s: %v, %v", path, info.Mode(), err)
+		}
+	}
+}
+
 func TestRunWithoutJobs(t *testing.T) {
 	dir := committed(t, ".errand/a.yaml", "when: [change]\njobs:\n  a: {steps: [x]}\n  b: {needs: [a], parallel: 3, steps: [x]}\n")
 	for _, test := range []struct {
@@ -117,8 +151,10 @@ func TestRunWithoutJobs(t *testing.T) {
 		{"--list b/1", 0, "  a\n  b/1, after a\n", ""},
 		{"--event tag", 0, "No manifest in .errand/ starts", ""},
 		{"--event tga", 2, "", "no event \"tga\""},
+		{"--list b/2", 0, "  a\n  b/2, after a\n", ""},
+		{"--branch nope", 2, "", "no branch \"nope\""},
 		{"c", 2, "", "no job \"c\""},
-		{"--env X=1", 2, "", "none of these jobs has \"X\""},
+		{"--env X=1", 2, "", "no env in the manifest has \"X\""},
 		{"--shell", 2, "", "the name of one job"},
 	} {
 		code, stdout, stderr := runIn(t, dir, "", append([]string{"run"}, strings.Fields(test.args)...)...)

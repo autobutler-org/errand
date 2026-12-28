@@ -96,14 +96,14 @@ func runFlags(o *local.Options) func(*flag.FlagSet) {
 }
 
 // run reads the manifests and runs their jobs. Ctrl-C stops the jobs and removes
-// their containers.
+// their containers, and so does the end of a program that reads the output.
 func run(options local.Options, stderr io.Writer) int {
 	files, problems := load()
 	if len(problems) > 0 {
 		fmt.Fprintln(stderr, strings.Join(problems, "\n"))
 		return 1
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGPIPE)
 	defer stop()
 	passed, err := local.Run(ctx, files, options)
 	var usage local.UsageError

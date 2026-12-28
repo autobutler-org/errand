@@ -199,6 +199,9 @@ func TestKeep(t *testing.T) {
 	write(t, filepath.Join(dir, "x.log"), "", 0o600)
 	write(t, filepath.Join(dir, "y"), "", 0o600)
 	write(t, filepath.Join(dir, ".git/z.log"), "", 0o600)
+	if err := os.Mkdir(filepath.Join(dir, "locked"), 0); err != nil { // nothing asks for it
+		t.Fatal(err)
+	}
 	var stream bytes.Buffer
 	unmatched, err := Keep(&stream, dir, []string{"out/", "**/*.log", "missing"})
 	if err != nil || !slices.Equal(unmatched, []string{"missing"}) {

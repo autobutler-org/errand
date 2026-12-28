@@ -79,7 +79,7 @@ errand run test --here      # run the steps without Docker, with the tools that 
 ```
 
 A job name that two manifests have needs the manifest's name in front, as in `backend/test`. `errand run backend`
-runs all jobs of `.errand/backend.yaml`.
+runs all jobs of `.errand/backend.yaml`. If there is also a job called `backend`, write `backend.yaml`.
 
 - **The jobs get a copy** of the working directory, with [its uncommitted changes](#what-a-job-finds). They
   cannot change the original.
@@ -319,6 +319,8 @@ defaults:                     # every job below starts with these and can replac
     - scripts/backend-race-*
     - scripts/fetch-raw-samples.bash
     - test/chaos/**
+    - test/performance/video/**
+    - .github/workflows/test.yml    # a test of the power-cut job reads it
   cache:
     - ~/go/pkg/mod
     - ~/.cache/go-build
@@ -804,7 +806,7 @@ An input is a variable in `env`, and its value there is the default. `--env` rep
 errand submit video-perf-arm --env VIDEO_PERF_BASELINE_ENFORCE=0
 ```
 
-It works the same with `errand run`. `--env` accepts only names that the manifest's `env` has, so a misspelled one is an error. The job checks the
+It works the same with `errand run`. `--env` accepts only names that an `env` of the manifest has, so a misspelled one is an error. The job checks the
 value itself, because there are no types or lists of choices.
 
 ### A workflow that calls another

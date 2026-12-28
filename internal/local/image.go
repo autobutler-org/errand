@@ -192,8 +192,15 @@ func shellForm(script string) string {
 // buildImage returns the image to start a job from, and builds it if need be. say
 // is called before something that takes long.
 func (d *docker) buildImage(ctx context.Context, image string, tools []string, arch string, say func(string)) (string, error) {
+	id := ""
+	if image != "" { // a new image of the same name needs a new build
+		var err error
+		if id, err = d.pull(ctx, image, arch, say); err != nil {
+			return "", err
+		}
+	}
 	text := dockerfile(image, tools, arch)
-	tag := "errand-job:" + shortHash(arch+"\n"+text)
+	tag := "errand-job:" + shortHash(arch+"\n"+id+"\n"+text)
 	if d.hasImage(ctx, tag, arch) {
 		return tag, nil
 	}

@@ -149,6 +149,7 @@ type place struct {
 func (p *place) command(ctx context.Context, args ...string) *exec.Cmd {
 	line := append(slices.Clone(p.prefix), args...)
 	cmd := exec.CommandContext(ctx, line[0], line[1:]...)
+	cmd.Env = withoutGit(os.Environ()) // with --here a git hook would lead the steps to the original
 	// It stops the processes of the step first.
 	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
 	cmd.WaitDelay = 10 * time.Second
@@ -361,7 +362,7 @@ func linuxBinary(ctx context.Context, arch string) ([]byte, error) {
 	}
 	file := "errand-linux-" + arch
 	path := filepath.Join(filepath.Dir(self), file)
-	if runtime.GOOS == "linux" && runtime.GOARCH == arch {
+	if runtime.GOOS == "linux" && runtime.GOARCH == arch && isStatic() {
 		path = self
 	}
 	data, err := os.ReadFile(path)
@@ -390,6 +391,12 @@ func linuxBinary(ctx context.Context, arch string) ([]byte, error) {
 	return b.Bytes(), nil
 }
 
+// isStatic says whether this program runs in an image with another C library or none.
+func isStatic() bool {
+	info, ok := debug.ReadBuildInfo()
+	return ok && slices.Contains(info.Settings, debug.BuildSetting{Key: "CGO_ENABLED", Value: "0"})
+}
+
 // goInstallLinux builds this version for Linux, for someone who got errand with
 // "go install".
 func goInstallLinux(ctx context.Context, arch string) (string, error) {
@@ -401,18 +408,23 @@ func goInstallLinux(ctx context.Context, arch string) (string, error) {
 		return "", errors.New("there is no Go here to build it with")
 	}
 	cmd := exec.CommandContext(ctx, "go", "install", "-trimpath", info.Main.Path+"/cmd/errand@"+info.Main.Version)
-	// Go refuses GOBIN for another system, and uses bin/linux_<arch> in GOPATH.
 	cmd.Env = append(os.Environ(), "GOOS=linux", "GOARCH="+arch, "CGO_ENABLED=0", "GOBIN=")
+	if runtime.GOOS == "linux" && runtime.GOARCH == arch { // not over the person's own errand
+		top, err := Dir()
+		if err != nil {
+			return "", err
+		}
+		cmd.Env = append(cmd.Env, "GOBIN="+filepath.Join(top, "bin"))
+		_, err = output(cmd)
+		return filepath.Join(top, "bin", "errand"), err
+	}
+	// Go refuses GOBIN for another system, and uses bin/linux_<arch> in GOPATH.
 	if _, err := output(cmd); err != nil {
 		return "", err
 	}
 	gopath, err := output(exec.CommandContext(ctx, "go", "env", "GOPATH"))
 	first, _, _ := strings.Cut(gopath, string(os.PathListSeparator))
-	dir := "linux_" + arch
-	if runtime.GOOS == "linux" && runtime.GOARCH == arch {
-		dir = ""
-	}
-	return filepath.Join(first, "bin", dir, "errand"), err
+	return filepath.Join(first, "bin", "linux_"+arch, "errand"), err
 }
 
 func shortHash(text string) string {

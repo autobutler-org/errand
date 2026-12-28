@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -88,16 +87,24 @@ type snapshot struct {
 }
 
 // newSnapshot makes a snapshot in dir. Its origin/<target> is where the target
-// branch was at the last fetch, or the snapshot itself after a push.
-func newSnapshot(ctx context.Context, r repository, dir, target string, pushed bool) (snapshot, error) {
+// branch was at the last fetch, or the snapshot itself after a push. With links it
+// may share files with the original, which is only safe if no job can reach them.
+func newSnapshot(ctx context.Context, r repository, dir, target string, pushed, links bool) (snapshot, error) {
 	s := snapshot{dir: dir}
 	root, err := os.Getwd()
 	if err != nil {
 		return s, err
 	}
-	// Git links the objects instead of copying them where it can.
-	if _, err := git(ctx, ".", nil, "clone", "--quiet", "--bare", root, dir); err != nil {
+	// The remote has another name in the settings of some people.
+	clone := []string{"-c", "clone.defaultRemoteName=origin", "clone", "--quiet", "--bare", root, dir}
+	if !links {
+		clone = append(clone, "--no-hardlinks")
+	}
+	if _, err := git(ctx, ".", nil, clone...); err != nil {
 		return s, fmt.Errorf("copy the repository: %w", err)
+	}
+	if err := copyLFS(ctx, dir, links); err != nil {
+		return s, fmt.Errorf("copy the files of Git LFS: %w", err)
 	}
 	fetch := []string{"fetch", "--quiet", "--no-write-fetch-head", root, "+HEAD:refs/errand/head"}
 	commit := r.has(ctx, target)
@@ -141,6 +148,36 @@ func newSnapshot(ctx context.Context, r repository, dir, target string, pushed b
 	return s, err
 }
 
+// copyLFS copies what Git LFS has downloaded, so that a checkout needs no network.
+func copyLFS(ctx context.Context, dir string, links bool) error {
+	common, err := git(ctx, ".", nil, "rev-parse", "--git-common-dir")
+	if err != nil {
+		return err
+	}
+	from := filepath.Join(common, "lfs", "objects")
+	if _, err := os.Stat(from); err != nil {
+		return nil // most repositories do not use it
+	}
+	return copyTree(from, filepath.Join(dir, "lfs", "objects"), func(string) bool { return links })
+}
+
+// copyTree copies files, or links those for which link is true.
+func copyTree(from, to string, link func(path string) bool) error {
+	return filepath.WalkDir(from, func(name string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(from, name)
+		if err != nil {
+			return err
+		}
+		if entry.IsDir() {
+			return os.MkdirAll(filepath.Join(to, rel), 0o755)
+		}
+		return linkOrCopy(name, filepath.Join(to, rel), link(rel))
+	})
+}
+
 // commitChanges makes a commit of the working directory in the repository dir. It
 // uses an index of its own, so the original keeps what is staged.
 func commitChanges(ctx context.Context, r repository, dir string) (string, error) {
@@ -157,6 +194,7 @@ func commitChanges(ctx context.Context, r repository, dir string) (string, error
 		"GIT_INDEX_FILE=" + index, "GIT_OBJECT_DIRECTORY=" + objects,
 		"GIT_AUTHOR_NAME=errand", "GIT_AUTHOR_EMAIL=errand@localhost",
 		"GIT_COMMITTER_NAME=errand", "GIT_COMMITTER_EMAIL=errand@localhost",
+		"GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=lfs.storage", "GIT_CONFIG_VALUE_0=" + filepath.Join(filepath.Dir(objects), "lfs"),
 	}
 	original, err := git(ctx, ".", nil, "rev-parse", "--git-path", "index")
 	if err != nil {
@@ -173,8 +211,16 @@ func commitChanges(ctx context.Context, r repository, dir string) (string, error
 		return "", err
 	}
 	tree, err := git(ctx, ".", env, "write-tree")
-	if err != nil {
-		return "", err
+	if err != nil { // the copy of a shallow clone has no objects that are only staged
+		if _, err := git(ctx, ".", env, "read-tree", "HEAD"); err != nil {
+			return "", err
+		}
+		if _, err := git(ctx, ".", env, "add", "--all"); err != nil {
+			return "", err
+		}
+		if tree, err = git(ctx, ".", env, "write-tree"); err != nil {
+			return "", err
+		}
 	}
 	if before, err := git(ctx, ".", nil, "rev-parse", "HEAD^{tree}"); err != nil || before == tree {
 		return r.head, err
@@ -190,21 +236,8 @@ func (s snapshot) file(ctx context.Context, name string) (string, error) {
 // checkout makes a working directory of the snapshot in dir. With inputs it has
 // only the files that match them, and git does not miss the others.
 func (s snapshot) checkout(ctx context.Context, dir string, inputs []string) error {
-	err := filepath.WalkDir(s.dir, func(name string, entry fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		rel, err := filepath.Rel(s.dir, name)
-		if err != nil {
-			return err
-		}
-		to := filepath.Join(dir, ".git", rel)
-		if entry.IsDir() {
-			return os.MkdirAll(to, 0o755)
-		}
-		return linkOrCopy(name, to, strings.HasPrefix(rel, "objects/"))
-	})
-	if err != nil {
+	objects := func(path string) bool { return strings.HasPrefix(path, "objects/") || strings.HasPrefix(path, "lfs/") }
+	if err := copyTree(s.dir, filepath.Join(dir, ".git"), objects); err != nil {
 		return fmt.Errorf("copy the code: %w", err)
 	}
 	if _, err := git(ctx, dir, nil, "read-tree", "HEAD"); err != nil {
@@ -253,12 +286,15 @@ func linkOrCopy(from, to string, link bool) error {
 	return errors.Join(err, file.Close())
 }
 
+// withoutPassword cuts the user and the password out of the address of a remote. It
+// does so also where they have characters that make the address invalid.
 func withoutPassword(address string) string {
-	if u, err := url.Parse(address); err == nil && strings.HasPrefix(u.Scheme, "http") {
-		u.User = nil
-		return u.String()
+	scheme, rest, found := strings.Cut(address, "://")
+	if !found || !strings.HasPrefix(scheme, "http") {
+		return address
 	}
-	return address
+	host, path, _ := strings.Cut(rest, "/")
+	return scheme + "://" + host[strings.LastIndexByte(host, '@')+1:] + "/" + path
 }
 
 // gitVariables point git at another repository. A git hook that starts errand has them.

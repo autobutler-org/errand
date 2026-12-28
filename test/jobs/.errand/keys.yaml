@@ -34,6 +34,7 @@ jobs:
       - programs: which bash curl gcc git jq make openssl python3
       - not root: test "$(id -u)" != 0
       - nothing to commit: |
+          git diff-index --quiet HEAD
           test -z "$(git status --porcelain)"
           git rev-parse HEAD "origin/$ERRAND_TARGET"
       - version from go.mod: go version | grep go1.27.5

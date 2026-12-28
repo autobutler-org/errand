@@ -92,6 +92,9 @@ func Run(ctx context.Context, files []File, o Options) (passed bool, err error) 
 	if err != nil {
 		return false, UsageError{err}
 	}
+	if o.Event == "change" && o.Branch != "" && repo.has(ctx, o.Branch) == "" {
+		return false, UsageError{fmt.Errorf("there is no branch %q here; run 'git fetch', or correct the name", o.Branch)}
+	}
 	if err := setEnv(units, o.Env); err != nil {
 		return false, UsageError{err}
 	}
@@ -131,25 +134,30 @@ func setEnv(units []*unit, pairs []string) error {
 		}
 		found := false
 		for _, u := range units {
+			for _, other := range u.file.Manifest.Jobs {
+				if _, ok := other.Env[name]; ok {
+					found = true
+				}
+			}
 			if _, ok := u.job.Env[name]; ok {
-				found = true
 				u.job.Env = maps.Clone(u.job.Env)
 				u.job.Env[name] = value
 			}
 		}
 		if !found {
-			return fmt.Errorf("none of these jobs has %q in its env, so --env cannot set it", name)
+			return fmt.Errorf("no env in the manifest has %q, so --env cannot set it", name)
 		}
 	}
 	return nil
 }
 
 func list(w io.Writer, units []*unit) {
-	path := ""
+	path, name := "", ""
 	for _, u := range units {
-		if u.index > 0 && u.named && units[slices.Index(units, u)-1].name == u.name {
+		if u.file.Path == path && u.name == name {
 			continue // one line for all copies
 		}
+		name = u.name
 		if u.file.Path != path {
 			path = u.file.Path
 			fmt.Fprintln(w, path)
@@ -223,7 +231,7 @@ func (r *run) open(ctx context.Context, repo repository) error {
 		return err
 	}
 	r.work = filepath.Join(r.dir, "work")
-	r.snapshot, err = newSnapshot(ctx, repo, filepath.Join(r.work, "snapshot"), r.event.target, r.event.name == "push")
+	r.snapshot, err = newSnapshot(ctx, repo, filepath.Join(r.work, "snapshot"), r.event.target, r.event.name == "push", !r.Here)
 	if err != nil {
 		os.RemoveAll(r.work)
 	}
@@ -447,7 +455,10 @@ func (r *run) steps(ctx context.Context, u *unit, log *jobLog) (result Result, e
 		result = Result{Result: "failed", Step: spec.Steps[done.Step].Name, Code: done.Code, Reason: done.Reason}
 	}
 	if result.Kept, err = r.keep(ctx, u, place, log); err != nil {
-		return result, fmt.Errorf("cannot collect the files under keep: %w", err)
+		if done.Passed || ctx.Err() != nil {
+			return result, fmt.Errorf("cannot collect the files under keep: %w", err)
+		}
+		log.say("warning: cannot collect the files under keep: %v", err) // the step is what matters
 	}
 	// What a step was writing when it was stopped may be broken.
 	if !done.Stopped {

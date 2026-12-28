@@ -70,6 +70,9 @@ func Pack(w io.Writer, dir string, want func(path string) bool) error {
 			if errors.Is(err, fs.ErrNotExist) && name != dir {
 				return nil // it is gone since the directory was read
 			}
+			if rel, relErr := filepath.Rel(dir, name); relErr == nil && want != nil && !want(filepath.ToSlash(rel)) {
+				return fs.SkipDir // nobody asked for what cannot be read
+			}
 			return err
 		}
 		rel, err := filepath.Rel(dir, name)
