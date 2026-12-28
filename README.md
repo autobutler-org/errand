@@ -48,7 +48,7 @@ github:
 
 defaults:                          # every runner starts from these
   resources:
-    limits: { cpu: 3500m, memory: 10Gi }   # on the pod; requests default to limits
+    limits: { cpu: 3500m, memory: 10Gi }   # on the pod, see below; requests default to limits
   minRunners: 0
   # image and dindImage default to pinned versions of GitHub's runner and Docker
   dockerHubMirror: ""              # optional, see Caches
@@ -88,6 +88,9 @@ Everything the chart renders is named `errand-...`. Each runner's scale set, and
 `runs-on` label, is `errand-<label>`. Write labels without the prefix; the chart adds
 it and rejects a label that already has it. The controller is `errand-controller` whatever
 the release is called (`fullnameOverride` in the controller values).
+
+`resources` hold for the whole pod: the job's steps, its Docker daemon, and every container the job
+starts, such as a database in `services`. This needs nodes with cgroup v2.
 
 Each runner is `defaults` deep-merged with its entry: maps merge key by key, lists and
 scalars replace. The scale-set templates are copied from upstream `gha-runner-scale-set`
