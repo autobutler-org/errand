@@ -169,6 +169,9 @@ The tool images are [not published yet](https://github.com/autobutler-org/errand
 `golangci-lint`, `goreleaser`, `govulncheck`, `java`, `node`, `postgres-client`, `sqlc` and `swag`. For any other
 tool, use an `image` that has it.
 
+A small `image` may lack a library that a tool needs. Node 26, for example, needs `libatomic.so.1`, which plain
+Debian does not have, and Errand's base image does.
+
 ### Services
 
 | Key | Default | What it does |
@@ -283,8 +286,8 @@ A job whose manifest does not start for the event is refused, also by name.
 ## Quark's test.yml
 
 [`test.yml`](https://github.com/autobutler-org/quark/blob/f47b1b25a/.github/workflows/test.yml) has 525 lines,
-11 jobs and 27 expressions. It becomes three manifests with 198 lines, 9 jobs and no expression. No job has
-run yet.
+11 jobs and 27 expressions. It becomes three manifests with 200 lines, 9 jobs and no expression. The backend
+manifest passes with `errand run` on Linux, and its `unit` job on a Mac too. The other two have not run yet.
 
 ```yaml
 # .errand/backend.yaml
