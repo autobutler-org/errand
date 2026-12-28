@@ -48,6 +48,7 @@ Then find the limit of each long step:
 | All CPUs are busy | CPU | Fewer jobs on the machine, or a faster CPU |
 | The job ends with exit code 137, or loses its runner | memory | A higher limit, or fewer programs at once |
 | The CPUs are idle and a database is busy | the disk | [Keep the data in memory](#2-fix-the-tests-first) |
+| The CPUs are idle and nothing else is busy | waiting, for a timeout or another program | [Run the tests side by side](#3-split-work-by-what-limits-it) |
 | One test takes most of the step | that test | [Fix it](#2-fix-the-tests-first) |
 | The same job is much slower in one run than in the next | other customers on the same hardware | Read `st` in `top`, or the provider's CPU graph, and run it again |
 
@@ -96,6 +97,9 @@ index ([quark#5805]).
 - **The same is true of its slowest package.** In [round 20] one package took 88 to 94% of the test step in each race
   job, because its tests ran one after another. Side by side (`t.Parallel()` in Go), the tests of two of these packages
   took 40 to 50% less time ([round 23]). The jobs only get shorter once the next package is faster too.
+- **Tests that mostly wait gain on a busy machine too.** Quark's multi-instance tests took 172 s one after another. Two
+  at a time, each with a database of its own, they took 94 and 106 s ([round 24]). More at once gains nothing when the
+  longest test takes most of that time, and it opens more connections than PostgreSQL allows.
 - **Tests can run side by side when they share nothing**, such as environment variables, a folder, a name in a database
   or a variable of the package. Repeat them under the race detector, with 8 and with 16 at once. One of Quark's races
   only showed with 16.
@@ -427,3 +431,4 @@ start to finish, the cost and every failure, as in [benchmarks.md](benchmarks.md
 [round 21]: benchmarks.md#round-21-machines-prepared-while-they-are-closed
 [round 22]: benchmarks.md#round-22-flutters-last-compile-stays-on-the-machine
 [round 23]: benchmarks.md#round-23-four-packages-run-their-tests-side-by-side
+[round 24]: benchmarks.md#round-24-tests-that-wait-run-two-at-a-time
