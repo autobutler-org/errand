@@ -173,7 +173,8 @@ when no job is running.
 A new node starts to pull a runner's images when its first job arrives, and its cache is empty. With
 `prepare: true`, the chart runs a DaemonSet named `errand-prepare-<label>` on that runner's nodes. It
 tolerates every taint and uses the node's own network, so it starts while the node is still closed to
-jobs. On DigitalOcean, the first job on new nodes started after 119 seconds, and after 171 without it.
+jobs. On DigitalOcean, the first job on new nodes started after 108 and 117 seconds, and after 171
+without it.
 
 - It pulls the runner's image and Docker's.
 - It runs the `initContainers` in the runner's `pod`, for example one that fills `/cache` from a bucket.
